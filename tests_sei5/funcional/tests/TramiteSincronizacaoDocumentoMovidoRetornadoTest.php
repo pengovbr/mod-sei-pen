@@ -227,6 +227,54 @@ class TramiteSincronizacaoDocumentoMovidoRetornadoTest extends FixtureCenarioBas
         );
     }
 
+    /**
+     * Issue #1275 - segundo ciclo de mover/devolver o mesmo documento.
+     */
+    #[Depends('test_devolver_documento_ao_processo_e_sincronizar')]
+    public function test_mover_documento_pela_segunda_vez_e_sincronizar()
+    {
+        $this->entrarComo(self::$remetente);
+        $this->moverPrimeiroDocumento(self::$processoTeste['PROTOCOLO'], self::$processoSecundario, 'Move doc externo pela segunda vez.');
+
+        $this->sincronizarNoDestino();
+        $this->processarPendenciasAte(function () {
+            return $this->contarDocumentosCancelados(CONTEXTO_ORGAO_B) === 2;
+        });
+
+        $this->assertEquals(
+            2,
+            $this->contarDocumentosCancelados(CONTEXTO_ORGAO_B),
+            'O documento movido pela segunda vez na origem deveria constar como cancelado no destino. Documentos no destino: '
+            . json_encode($this->listarDocumentosNoBanco(CONTEXTO_ORGAO_B))
+        );
+        $this->assertEquals(0, $this->contarDocumentosAtivosComAnexo(CONTEXTO_ORGAO_B));
+    }
+
+    /**
+     * Issue #1275 - o documento devolvido pela segunda vez deve ser recebido no destino. O documento de
+     * referencia com o mesmo hash (devolvido no primeiro ciclo) recebeu o anexo por reaproveitamento e
+     * tambem foi cancelado, entao o anexo precisa ser localizado pelos demais componentes digitais do processo.
+     */
+    #[Depends('test_mover_documento_pela_segunda_vez_e_sincronizar')]
+    public function test_devolver_documento_pela_segunda_vez_e_sincronizar()
+    {
+        $this->entrarComo(self::$remetente);
+        $this->moverPrimeiroDocumento(self::$processoSecundario, self::$processoTeste['PROTOCOLO'], 'Devolvendo documento externo pela segunda vez.');
+
+        $this->sincronizarNoDestino();
+        $this->processarPendenciasAte(function () {
+            return $this->contarDocumentosAtivosComAnexo(CONTEXTO_ORGAO_B) === 1;
+        });
+
+        $this->assertEquals(
+            1,
+            $this->contarDocumentosAtivosComAnexo(CONTEXTO_ORGAO_B),
+            'ISSUE #1275: o documento devolvido pela segunda vez ao processo na origem nao foi recebido no destino. Documentos no destino: '
+            . json_encode($this->listarDocumentosNoBanco(CONTEXTO_ORGAO_B))
+        );
+        $this->assertEquals(2, $this->contarDocumentosCancelados(CONTEXTO_ORGAO_B));
+    }
+
     public static function tearDownAfterClass(): void
     {
         foreach (array(CONTEXTO_ORGAO_A, CONTEXTO_ORGAO_B) as $strContexto) {
