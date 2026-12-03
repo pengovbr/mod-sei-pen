@@ -655,10 +655,15 @@ class PENIntegracao extends SeiIntegracao
       $arrSincronizaveis = array_merge($arrSincronizaveis, $this->listarProcessosSincronizaveis($arrDblIdProcedimentoLote));
     }
     $arrSincronizaveis = array_flip($arrSincronizaveis);
+    $arrSincronizaveisOrigem = array_flip($this->listarProcessosSincronizaveisOrigem($arrDblIdProcedimento));
     $strIconeSincronizavel = '<img src="' . $this->getDiretorioImagens() . '/processo_sincronizavel.png" title="Processo sincronizável" />';
+    $strIconeSincronizavelDestino = '<img style="padding: 0px 2px;" src="' . $this->getDiretorioImagens() . '/processo_sincronizavel_destino.png" title="Processo sincronizável" />';
 
     foreach ($arrDblIdProcedimento as $dblIdProcedimento) {
+      // Origem (enviou mantendo o processo aberto) e destino (recebeu e pode pedir sincronização) têm ícones distintos (#1248)
       if (isset($arrSincronizaveis[$dblIdProcedimento])) {
+        $arrStrIcone[$dblIdProcedimento][] = $strIconeSincronizavelDestino;
+      } elseif (isset($arrSincronizaveisOrigem[$dblIdProcedimento])) {
         $arrStrIcone[$dblIdProcedimento][] = $strIconeSincronizavel;
       }
 
@@ -853,19 +858,93 @@ class PENIntegracao extends SeiIntegracao
       return [];
     }
 
-    // 5) Aberto na unidade atual (mesmo filtro base do AtividadeRN::listarPendenciasRN0754)
-    $objAtividadeDTO = new AtividadeDTO();
-    $objAtividadeDTO->setDistinct(true);
-    $objAtividadeDTO->setDblIdProtocolo($arrDblIdCandidatos, InfraDTO::$OPER_IN);
-    $objAtividadeDTO->setNumIdUnidade($numIdUnidadeAtual);
-    $objAtividadeDTO->setDthConclusao(null);
-    $objAtividadeDTO->retDblIdProtocolo();
-    $arrDblIdCandidatos = InfraArray::converterArrInfraDTO($objAtividadeBD->listar($objAtividadeDTO), 'IdProtocolo');
+    // 5) e 6) Aberto na unidade atual, em estado normal e não sigiloso
+    return $this->filtrarProcessosAbertosNaUnidade($arrDblIdCandidatos);
+  }
+
+  /**
+   * Retorna, dentre os processos informados, os que a unidade atual enviou para múltiplos
+   * órgãos mantendo o processo aberto (origem do processo aberto e sincronizado).
+   *
+   * Origem: a primeira atividade entre envio/recebimento de múltiplos órgãos é a de envio
+   * (critério inverso ao do destino, usado em listarProcessosSincronizaveis).
+   * Usa apenas o banco local, com número fixo de consultas.
+   *
+   * @param array $arrDblIdProcedimento
+   * @return array ids dos processos
+   */
+  private function listarProcessosSincronizaveisOrigem(array $arrDblIdProcedimento)
+  {
+    $arrDblIdProcedimento = array_values(array_unique(array_filter($arrDblIdProcedimento)));
+    if (empty($arrDblIdProcedimento)) {
+      return [];
+    }
+
+    $numIdTarefaEnvioMultiplosOrgaos = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS);
+    $arrNumIdTarefa = [
+      $numIdTarefaEnvioMultiplosOrgaos,
+      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS),
+    ];
+
+    $objAtividadeBD = new AtividadeBD(BancoSEI::getInstance());
+    $arrNumIdPrimeiraTarefa = [];
+    foreach (array_chunk($arrDblIdProcedimento, 500) as $arrDblIdProcedimentoLote) {
+      $objAtividadeDTO = new AtividadeDTO();
+      $objAtividadeDTO->setDblIdProtocolo($arrDblIdProcedimentoLote, InfraDTO::$OPER_IN);
+      $objAtividadeDTO->setNumIdTarefa($arrNumIdTarefa, InfraDTO::$OPER_IN);
+      $objAtividadeDTO->retDblIdProtocolo();
+      $objAtividadeDTO->retNumIdTarefa();
+      $objAtividadeDTO->setOrdDthAbertura(InfraDTO::$TIPO_ORDENACAO_ASC);
+      $objAtividadeDTO->setOrdNumIdAtividade(InfraDTO::$TIPO_ORDENACAO_ASC);
+
+      foreach ($objAtividadeBD->listar($objAtividadeDTO) as $objAtividadeDTO) {
+        if (!isset($arrNumIdPrimeiraTarefa[$objAtividadeDTO->getDblIdProtocolo()])) {
+          $arrNumIdPrimeiraTarefa[$objAtividadeDTO->getDblIdProtocolo()] = $objAtividadeDTO->getNumIdTarefa();
+        }
+      }
+    }
+
+    $arrDblIdCandidatos = [];
+    foreach ($arrNumIdPrimeiraTarefa as $dblIdProcedimento => $numIdTarefa) {
+      if ($numIdTarefa == $numIdTarefaEnvioMultiplosOrgaos) {
+        $arrDblIdCandidatos[] = $dblIdProcedimento;
+      }
+    }
+
+    $arrResultado = [];
+    foreach (array_chunk($arrDblIdCandidatos, 500) as $arrDblIdCandidatosLote) {
+      $arrResultado = array_merge($arrResultado, $this->filtrarProcessosAbertosNaUnidade($arrDblIdCandidatosLote));
+    }
+
+    return $arrResultado;
+  }
+
+  /**
+   * Mantém, dentre os processos informados, os abertos na unidade atual (mesmo filtro base do
+   * AtividadeRN::listarPendenciasRN0754), em estado normal (não sobrestado/bloqueado) e não sigilosos.
+   *
+   * @param array $arrDblIdCandidatos
+   * @return array
+   */
+  private function filtrarProcessosAbertosNaUnidade(array $arrDblIdCandidatos)
+  {
     if (empty($arrDblIdCandidatos)) {
       return [];
     }
 
-    // 6) Estado normal (não sobrestado/bloqueado) e não sigiloso
+    $objInfraIBanco = BancoSEI::getInstance();
+
+    $objAtividadeDTO = new AtividadeDTO();
+    $objAtividadeDTO->setDistinct(true);
+    $objAtividadeDTO->setDblIdProtocolo($arrDblIdCandidatos, InfraDTO::$OPER_IN);
+    $objAtividadeDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+    $objAtividadeDTO->setDthConclusao(null);
+    $objAtividadeDTO->retDblIdProtocolo();
+    $arrDblIdCandidatos = InfraArray::converterArrInfraDTO((new AtividadeBD($objInfraIBanco))->listar($objAtividadeDTO), 'IdProtocolo');
+    if (empty($arrDblIdCandidatos)) {
+      return [];
+    }
+
     $objProcedimentoDTO = new ProcedimentoDTO();
     $objProcedimentoDTO->setDblIdProcedimento($arrDblIdCandidatos, InfraDTO::$OPER_IN);
     $objProcedimentoDTO->setStrStaEstadoProtocolo([ProtocoloRN::$TE_PROCEDIMENTO_SOBRESTADO, ProtocoloRN::$TE_PROCEDIMENTO_BLOQUEADO], InfraDTO::$OPER_NOT_IN);
