@@ -2346,10 +2346,16 @@ class ReceberProcedimentoRN extends InfraRN
      * A partir do SEI 5.1, o cancelamento de um documento externo envia o seu anexo para a lixeira, desvinculando-o
      * do protocolo (AnexoRN::removerDocumento). Nesse caso o anexo e localizado pelo registro do componente digital.
      *
-     * @param  float $parDblIdDocumento
+     * Quando o documento de referencia ja recebeu o seu anexo por reaproveitamento (sem download), o registro do seu
+     * componente digital nao possui id_anexo. Se ele tambem tiver sido cancelado, como ocorre ao mover e devolver o
+     * mesmo documento mais de uma vez na origem (#1275), o anexo e procurado entre os demais componentes digitais do
+     * processo com o mesmo hash.
+     *
+     * @param  float                $parDblIdDocumento
+     * @param  ComponenteDigitalDTO $parObjComponenteDigitalDTO
      * @return AnexoDTO[]
      */
-  private function listarAnexosReutilizaveisDocumento($parDblIdDocumento)
+  private function listarAnexosReutilizaveisDocumento($parDblIdDocumento, $parObjComponenteDigitalDTO = null)
     {
       $objAnexoRN = new AnexoRN();
 
@@ -2369,6 +2375,15 @@ class ReceberProcedimentoRN extends InfraRN
 
         $objComponenteDigitalBD = new ComponenteDigitalBD($this->getObjInfraIBanco());
         $arrNumIdAnexo = array_values(array_unique(InfraArray::converterArrInfraDTO($objComponenteDigitalBD->listar($objComponenteDigitalDTO), 'IdAnexo')));
+
+      if (empty($arrNumIdAnexo) && !is_null($parObjComponenteDigitalDTO)) {
+          $objComponenteDigitalHashDTO = new ComponenteDigitalDTO();
+          $objComponenteDigitalHashDTO->retNumIdAnexo();
+          $objComponenteDigitalHashDTO->setDblIdProcedimento($parObjComponenteDigitalDTO->getDblIdProcedimento());
+          $objComponenteDigitalHashDTO->setStrHashConteudo($parObjComponenteDigitalDTO->getStrHashConteudo());
+          $objComponenteDigitalHashDTO->setNumIdAnexo(null, InfraDTO::$OPER_DIFERENTE);
+          $arrNumIdAnexo = array_values(array_unique(InfraArray::converterArrInfraDTO($objComponenteDigitalBD->listar($objComponenteDigitalHashDTO), 'IdAnexo')));
+      }
 
       if (!empty($arrNumIdAnexo)) {
           $objAnexoDTO = new AnexoDTO();
@@ -2417,7 +2432,7 @@ class ReceberProcedimentoRN extends InfraRN
       $strHashComponente = $objComponenteDigitalDTO->getStrHashConteudo();
 
       $objAnexoRN = new AnexoRN();
-      $arrObjAnexoDTO = $this->listarAnexosReutilizaveisDocumento($dblIdDocumentoReferencia);
+      $arrObjAnexoDTO = $this->listarAnexosReutilizaveisDocumento($dblIdDocumentoReferencia, $objComponenteDigitalDTO);
     foreach($arrObjAnexoDTO as $objAnexoDTO){
         $strSinDuplicado = 'S';
         $strCaminhoAnexo = $objAnexoRN->obterLocalizacao($objAnexoDTO);
