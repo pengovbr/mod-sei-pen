@@ -3803,9 +3803,9 @@ class ProcessoEletronicoRN extends InfraRN
     try {
         // Unidade explicita evita gravar o andamento na unidade remanescente da sessao
         // do worker (simularLogin de jobs anteriores de outros processos).
-        if (empty($numIdUnidade)) {
-          $numIdUnidade = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
-        }
+      if (empty($numIdUnidade)) {
+        $numIdUnidade = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
+      }
 
         $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo($tarefa);
 
