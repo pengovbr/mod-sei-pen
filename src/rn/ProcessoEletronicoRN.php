@@ -3798,9 +3798,15 @@ class ProcessoEletronicoRN extends InfraRN
     return false;
   }
 
-  public function cadastrarAtividadePedidoSincronizacao(ProcedimentoDTO $objProcedimentoDTO, string $tarefa)
+  public function cadastrarAtividadePedidoSincronizacao(ProcedimentoDTO $objProcedimentoDTO, string $tarefa, $numIdUnidade = null)
     {
     try {
+        // Unidade explicita evita gravar o andamento na unidade remanescente da sessao
+        // do worker (simularLogin de jobs anteriores de outros processos).
+      if (empty($numIdUnidade)) {
+        $numIdUnidade = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
+      }
+
         $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo($tarefa);
 
         $objTarefaDTO = new TarefaDTO();
@@ -3819,9 +3825,9 @@ class ProcessoEletronicoRN extends InfraRN
         $strDataHoraAtual = InfraData::getStrDataHoraAtual();
         $objAtividadeDTO = new AtividadeDTO();
         $objAtividadeDTO->setDblIdProtocolo($objProcedimentoDTO->getDblIdProcedimento());
-        $objAtividadeDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+        $objAtividadeDTO->setNumIdUnidade($numIdUnidade);
         $objAtividadeDTO->setNumIdUsuario(SessaoSEI::getInstance()->getNumIdUsuario());
-        $objAtividadeDTO->setNumIdUnidadeOrigem(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+        $objAtividadeDTO->setNumIdUnidadeOrigem($numIdUnidade);
         $objAtividadeDTO->setNumIdUsuarioOrigem(SessaoSEI::getInstance()->getNumIdUsuario());
         $objAtividadeDTO->setNumIdUsuarioAtribuicao(SessaoSEI::getInstance()->getNumIdUsuario());
         $objAtividadeDTO->setNumIdTarefa($idTarefa);
