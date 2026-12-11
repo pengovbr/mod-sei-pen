@@ -657,7 +657,7 @@ class PENIntegracao extends SeiIntegracao
     $arrSincronizaveis = array_flip($arrSincronizaveis);
     $arrSincronizaveisOrigem = array_flip($this->listarProcessosSincronizaveisOrigem($arrDblIdProcedimento));
     $strIconeSincronizavel = '<img src="' . $this->getDiretorioImagens() . '/processo_sincronizavel.png" title="Processo sincronizável" />';
-    $strIconeSincronizavelDestino = '<img style="padding: 0px 2px;" src="' . $this->getDiretorioImagens() . '/processo_sincronizavel_destino.png" title="Processo sincronizável" />';
+    $strIconeSincronizavelDestino = '<img style="padding: 0px 2px;" width="20" height="20" src="' . $this->getDiretorioImagens() . '/processo_sincronizavel_destino.png" title="Processo sincronizável" />';
 
     foreach ($arrDblIdProcedimento as $dblIdProcedimento) {
       // Origem (enviou mantendo o processo aberto) e destino (recebeu e pode pedir sincronização) têm ícones distintos (#1248)
