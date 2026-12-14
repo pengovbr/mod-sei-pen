@@ -80,6 +80,14 @@ try {
        $strResultado .= '</div>';
        $strResultado .= '</th>' . "\n";
 
+       $strResultado .= '<th class="infraTh">';
+       $strResultado .= '<div class="infraDivOrdenacao">';
+       $strResultado .= '<div class="infraDivRotuloOrdenacao">Processo Aberto</div>';
+       $strResultado .= '<div class="infraDivSetaOrdenacao"><a href="javascript:void(0);" tabindex="1002"><img src="' . $objPaginaSEI->getIconeOrdenacaoColunaAcima() .'" title="Ordenar Processo Aberto Ascendente" alt="Ordenar Processo Aberto Ascendente" class="infraImgOrdenacao"></a></div>';
+       $strResultado .= '<div class="infraDivSetaOrdenacao"><a href="javascript:void(0);" tabindex="1003"><img src="' . $objPaginaSEI->getIconeOrdenacaoColunaAbaixo() .'" title="Ordenar Processo Aberto Descendente" alt="Ordenar Processo Aberto Descendente" class="infraImgOrdenacao"></a></div>';
+       $strResultado .= '</div>';
+       $strResultado .= '</th>' . "\n";
+
        $strResultado .= '</tr>' . "\n";
        $strResultado .= "</thead>";
 
@@ -102,7 +110,13 @@ try {
         $strResultado .= '<a href="' . $objPaginaSEI->montarAncora($objProcessoExpedidoDTO->getDblIdProtocolo()) . '" onclick="acaoRemoverSobrestamento(\'' . $objProcessoExpedidoDTO->getDblIdProtocolo() . '\',\'' . $objProcessoExpedidoDTO->getStrProtocoloFormatado() . '\');" tabindex="' . $objPaginaSEI->getProxTabTabela() . '"><img src="imagens/sei_remover_sobrestamento_processo_pequeno.gif" title="Remover Sobrestamento" alt="Remover Sobrestamento" class="infraImg" /></a>&nbsp;';
       }
 
-        $strResultado .= '</td></tr>' . "\n";
+        $strResultado .= '</td>';
+
+        // Processo enviado no modo "Aberto e Sincronizado" permanece aberto (estado normal) na unidade de origem
+        $strProcessoAberto = $objProcessoExpedidoDTO->getStrStaEstado() == ProtocoloRN::$TE_NORMAL ? 'Sim' : 'Não';
+        $strResultado .= '<td align="center">' . $strProcessoAberto . '</td>';
+
+        $strResultado .= '</tr>' . "\n";
         $numIndice++;
     }
       $strResultado .= '</table>';
