@@ -301,7 +301,7 @@ class ExpedirProcedimentoRN extends InfraRN
 
               // Gravar atividae de envio multiplos orgaos
             if ($objExpedirProcedimentoDTO->getBolSinMultiplosOrgaos()) {
-              $this->objProcessoEletronicoRN->cadastrarAtividadePedidoSincronizacao($objProcedimentoDTO, ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS);
+              $this->objProcessoEletronicoRN->cadastrarAtividadePedidoSincronizacao($objProcedimentoDTO, ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS, null, $objTramite->IDT, 'destinatario');
             }
 
               $numTempoTotalRecebimento = round(microtime(true) - $numTempoInicialRecebimento, 2);

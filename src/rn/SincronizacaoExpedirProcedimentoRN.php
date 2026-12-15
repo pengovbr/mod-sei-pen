@@ -446,7 +446,7 @@ class SincronizacaoExpedirProcedimentoRN extends ExpedirProcedimentoRN
         // aberto e a unidade com andamento em curso que pode gravar.
         $numIdUnidadeProcesso = ProcessoEletronicoRN::obterUnidadeComAndamentoAberto($objProtocoloDTO->getDblIdProtocolo());
 
-        $objProcessoEletronicoRN->cadastrarAtividadePedidoSincronizacao($objProcedimentoDTO, ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS_RECEBIDO, $numIdUnidadeProcesso);
+        $objProcessoEletronicoRN->cadastrarAtividadePedidoSincronizacao($objProcedimentoDTO, ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS_RECEBIDO, $numIdUnidadeProcesso, $idTramite, 'remetente');
 
         $dblIdProcedimento = $objProtocoloDTO->getDblIdProtocolo();
 
@@ -528,7 +528,7 @@ class SincronizacaoExpedirProcedimentoRN extends ExpedirProcedimentoRN
         $numIDT = $objProtocoloDTO->getDblIdProtocolo();
         $numTempoTotalEnvio = round(microtime(true) - $numTempoInicialEnvio, 2);
         $this->gravarLogDebug("Finalizado o envio de protocolo com IDProcedimento $numIDT(Tempo total: {$numTempoTotalEnvio}s)", 0, true);
-        $objProcessoEletronicoRN->cadastrarAtividadePedidoSincronizacao($objProcedimentoDTO, ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS_SUCESSO, $numIdUnidadeProcesso);
+        $objProcessoEletronicoRN->cadastrarAtividadePedidoSincronizacao($objProcedimentoDTO, ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS_SUCESSO, $numIdUnidadeProcesso, $idTramite, 'remetente');
         $this->concluirAtividadePendenteSincronizacao($objProcedimentoDTO->getDblIdProcedimento());
       } else {
         $objProcessoEletronicoRN->cancelarTramite($idTramite);
