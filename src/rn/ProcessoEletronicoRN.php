@@ -3529,6 +3529,82 @@ class ProcessoEletronicoRN extends InfraRN
   }
 
   /**
+   * Natureza do processo, definida pelo primeiro tramite concluido com sucesso (recibo recebido pelo remetente),
+   * de envio ou de recebimento. Tramites cancelados, recusados ou nao concluidos sao pulados.
+   * true = aberto (multiplosOrgaos=true), false = fechado, null = nenhum tramite concluido ou metadados indisponiveis.
+   * Essa natureza nao muda depois do tramite inicial, independente do mapeamento de envio parcial.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return bool|null Retorna true se o processo for de múltiplos órgãos, false se fechado, ou null se não houver trâmite concluído ou metadados indisponíveis.
+   *
+   * @throws Exception Lança uma exceção caso ocorra algum erro durante a consulta dos trâmites.
+   */
+  public function obterNaturezaTramiteInicial($numIdProcedimento)
+  {
+      $objTramiteBD = new TramiteBD(BancoSEI::getInstance());
+
+      try {
+          $objTramitePesquisaDTO = new TramiteDTO();
+          $objTramitePesquisaDTO->retNumIdTramite();
+          $objTramitePesquisaDTO->setNumIdProcedimento($numIdProcedimento);
+          $objTramitePesquisaDTO->setStrStaTipoProtocolo(
+              [ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO, ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_DOCUMENTO_AVULSO],
+              InfraDTO::$OPER_IN
+          );
+          $objTramitePesquisaDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_ASC);
+          $arrObjTramiteDTO = $objTramiteBD->listar($objTramitePesquisaDTO);
+
+          foreach ($arrObjTramiteDTO as $objTramiteDTO) {
+              $arrObjTramiteSucesso = $this->consultarTramites(
+                  $objTramiteDTO->getNumIdTramite(),
+                  null, null, null, null, null,
+                  ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECIBO_RECEBIDO_REMETENTE,
+                  1
+              );
+              if (empty($arrObjTramiteSucesso)) {
+                  continue;
+              }
+
+              $arrObjTramites = $this->consultarTramites($objTramiteDTO->getNumIdTramite());
+              if (empty($arrObjTramites)) {
+                  return null;
+              }
+
+              return $this->verificarMultiplosOrgaosMetadados($arrObjTramites[0]);
+          }
+      } catch (Exception $e) {
+          LogSEI::getInstance()->gravar("Erro ao identificar a natureza do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
+      }
+
+      return null;
+  }
+
+  /**
+   * Indica se os metadados do tramite possuem a propriedade adicional multiplosOrgaos=true.
+   *
+   * @param object $objMetadados Os metadados do trâmite.
+   * @return bool Retorna true se os metadados indicarem múltiplos órgãos, caso contrário false.
+   */
+  public function verificarMultiplosOrgaosMetadados($objMetadados)
+  {
+      $propriedadesAdicionais = (
+          isset($objMetadados->propriedadesAdicionais) &&
+          is_array($objMetadados->propriedadesAdicionais)
+      )
+          ? $objMetadados->propriedadesAdicionais
+          : [];
+
+      foreach ($propriedadesAdicionais as $valor) {
+          if ($valor->chave === 'multiplosOrgaos' && $valor->valor === 'true') {
+              return true;
+          }
+      }
+
+      return false;
+  }
+
+  /**
    * Valida se o processo é de múltiplos órgãos, verificando a existência da propriedade adicional 'multiplosOrgaos' nos metadados do processo
    * @param int $numIdProcedimento
    * @return bool

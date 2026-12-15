@@ -322,7 +322,9 @@ try {
         }
 
           $strChaveDestino = $numIdRepositorio . ':' . $numIdUnidadeDestino;
-          $multiplosOrgaos = $processoRecebidoMultiplosOrgaos || isset($arrDestinosMultiplosOrgaos[$strChaveDestino]);
+          // Natureza do processo (aberto/fechado) do primeiro tramite concluido; so sem ele vale o mapeamento do destino
+          $bolNaturezaTramiteInicial = (new ProcessoEletronicoRN())->obterNaturezaTramiteInicial($numIdProcedimento);
+          $multiplosOrgaos = $bolNaturezaTramiteInicial ?? ($processoRecebidoMultiplosOrgaos || isset($arrDestinosMultiplosOrgaos[$strChaveDestino]));
 
           $numVersao = $objPaginaSEI->getNumVersao();
           echo "<link href='$strDiretorioModulo/css/pen_procedimento_expedir.css' rel='stylesheet' type='text/css' media='all' />\n";
@@ -809,6 +811,27 @@ $objPaginaSEI->montarBarraComandosSuperior($arrComandos);
         <img style="vertical-align: middle; margin-right: 8px; width: 25px;" src="<?php echo PENIntegracao::getDiretorioImagens() . '/icone-recusa.svg'; ?>" alt="Aviso" class="infraImg" />
         <span style="color: #856404; font-weight: bold;">
             Processo compartilhado com múltiplos órgãos: o destinatário deve ser o órgão de origem <strong><?php echo PaginaSEI::tratarHTML($nomeUnidadeDestinatarioMultiplosOrgaos); ?></strong> que criou o processo.
+        </span>
+    </div>
+    <?php } ?>
+
+    <?php
+    // Natureza do processo (aberto/fechado) do primeiro tramite concluido: o envio segue essa natureza
+    $bolNaturezaExibicao = isset($numIdProcedimento) ? (new ProcessoEletronicoRN())->obterNaturezaTramiteInicial($numIdProcedimento) : null;
+    // Aviso de processo fechado so aparece se existir mapeamento de envio parcial com Aberto e Sincronizado = SIM
+    $objPenEnvioMultiplosRN = new PenRestricaoEnvioComponentesDigitaisRN();
+    $objPenEnvioMultiplosDTO = new PenRestricaoEnvioComponentesDigitaisDTO();
+    $objPenEnvioMultiplosDTO->setStrSinMultiplosOrgaos('S');
+    $bolExisteEnvioMultiplosOrgaos = $objPenEnvioMultiplosRN->contar($objPenEnvioMultiplosDTO) > 0;
+    if ($bolNaturezaExibicao !== null && ($bolNaturezaExibicao || $bolExisteEnvioMultiplosOrgaos)) {
+      $strTextoNatureza = $bolNaturezaExibicao
+        ? 'Este processo foi tramitado inicialmente como <strong>aberto</strong> (compartilhado com múltiplos órgãos). O envio será feito como aberto.'
+        : 'Este processo foi tramitado inicialmente como <strong>fechado</strong>. O envio será feito como fechado, mesmo que o destino esteja mapeado para múltiplos órgãos.';
+    ?>
+    <div class="infraAreaAviso" style="background-color: #cff4fc; border: 1px solid #9eeaf9; padding: 10px; margin-bottom: 15px; border-radius: 4px;">
+        <img style="vertical-align: middle; margin-right: 8px; width: 25px;" src="<?php echo PENIntegracao::getDiretorioImagens() . '/icone-recusa.svg'; ?>" alt="Informação" class="infraImg" />
+        <span style="color: #055160; font-weight: bold;">
+            <?php echo $strTextoNatureza; ?>
         </span>
     </div>
     <?php } ?>
