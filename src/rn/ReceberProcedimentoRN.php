@@ -3018,7 +3018,7 @@ class ReceberProcedimentoRN extends InfraRN
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS):
           // Sem andamento de "pedido de envio para múltiplos órgãos": apenas conclui o pedido de sincronização manual.
           $objAtividadeRN->concluirRN0726([$objAtividadeDTO]);
-          return;
+            return;
 
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS):
           $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS_REMETENTE);

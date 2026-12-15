@@ -3894,9 +3894,9 @@ class ProcessoEletronicoRN extends InfraRN
         $objAtributoAndamentoRN = new AtributoAndamentoRN();
         $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
 
-        if (!empty($numIdTramite)) {
-          $this->gravarAtributoUnidadeAndamento($objAtividadeDTO->getNumIdAtividade(), $numIdTramite, $strLadoUnidade);
-        }
+      if (!empty($numIdTramite)) {
+        $this->gravarAtributoUnidadeAndamento($objAtividadeDTO->getNumIdAtividade(), $numIdTramite, $strLadoUnidade);
+      }
     } catch (\Exception $e) {
         $this->gravarLogDebug("Erro ao gravar atividade múltiplos órgãos: $e", 0, true);
     }
