@@ -265,8 +265,15 @@ class ReceberProcedimentoRN extends InfraRN
 
       $arrObjTramitesAnteriores = $this->objProcessoEletronicoRN->consultarTramitesTodos(null, $strNumeroRegistro);
     foreach ($arrObjTramitesAnteriores as $objTramiteAnterior) {
-        // Trâmites cancelados nunca foram recebidos, portanto não definem o tipo do processo
-      if ($objTramiteAnterior->IDT == $parNumIdTramite || in_array($objTramiteAnterior->situacaoAtual ?? null, [ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO, ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO_AUTOMATICAMENTE], true)) {
+        // Trâmites cancelados ou recusados nunca foram aceitos pelo destinatário, portanto não definem o tipo do processo
+      $arrSituacoesIgnoradas = [
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO_AUTOMATICAMENTE,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECUSADO,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CIENCIA_RECUSA,
+      ];
+      $numSituacaoAnterior = isset($objTramiteAnterior->situacaoAtual) ? intval($objTramiteAnterior->situacaoAtual) : null;
+      if ($objTramiteAnterior->IDT == $parNumIdTramite || in_array($numSituacaoAnterior, $arrSituacoesIgnoradas, true)) {
           continue;
       }
 
