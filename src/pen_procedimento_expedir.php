@@ -827,7 +827,7 @@ $objPaginaSEI->montarBarraComandosSuperior($arrComandos);
       $strTextoNatureza = $bolNaturezaExibicao
         ? 'Este processo foi tramitado inicialmente como <strong>aberto</strong> (compartilhado com múltiplos órgãos). O envio será feito como aberto.'
         : 'Este processo foi tramitado inicialmente como <strong>fechado</strong>. O envio será feito como fechado, mesmo que o destino esteja mapeado para múltiplos órgãos.';
-    ?>
+      ?>
     <div class="infraAreaAviso" style="background-color: #cff4fc; border: 1px solid #9eeaf9; padding: 10px; margin-bottom: 15px; border-radius: 4px;">
         <img style="vertical-align: middle; margin-right: 8px; width: 25px;" src="<?php echo PENIntegracao::getDiretorioImagens() . '/icone-recusa.svg'; ?>" alt="Informação" class="infraImg" />
         <span style="color: #055160; font-weight: bold;">

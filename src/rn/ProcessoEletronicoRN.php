@@ -3544,38 +3544,38 @@ class ProcessoEletronicoRN extends InfraRN
   {
       $objTramiteBD = new TramiteBD(BancoSEI::getInstance());
 
-      try {
-          $objTramitePesquisaDTO = new TramiteDTO();
-          $objTramitePesquisaDTO->retNumIdTramite();
-          $objTramitePesquisaDTO->setNumIdProcedimento($numIdProcedimento);
-          $objTramitePesquisaDTO->setStrStaTipoProtocolo(
-              [ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO, ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_DOCUMENTO_AVULSO],
-              InfraDTO::$OPER_IN
-          );
-          $objTramitePesquisaDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_ASC);
-          $arrObjTramiteDTO = $objTramiteBD->listar($objTramitePesquisaDTO);
+    try {
+        $objTramitePesquisaDTO = new TramiteDTO();
+        $objTramitePesquisaDTO->retNumIdTramite();
+        $objTramitePesquisaDTO->setNumIdProcedimento($numIdProcedimento);
+        $objTramitePesquisaDTO->setStrStaTipoProtocolo(
+            [ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO, ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_DOCUMENTO_AVULSO],
+            InfraDTO::$OPER_IN
+        );
+        $objTramitePesquisaDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_ASC);
+        $arrObjTramiteDTO = $objTramiteBD->listar($objTramitePesquisaDTO);
 
-          foreach ($arrObjTramiteDTO as $objTramiteDTO) {
-              $arrObjTramiteSucesso = $this->consultarTramites(
-                  $objTramiteDTO->getNumIdTramite(),
-                  null, null, null, null, null,
-                  ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECIBO_RECEBIDO_REMETENTE,
-                  1
-              );
-              if (empty($arrObjTramiteSucesso)) {
-                  continue;
-              }
+      foreach ($arrObjTramiteDTO as $objTramiteDTO) {
+        $arrObjTramiteSucesso = $this->consultarTramites(
+            $objTramiteDTO->getNumIdTramite(),
+            null, null, null, null, null,
+            ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECIBO_RECEBIDO_REMETENTE,
+            1
+        );
+        if (empty($arrObjTramiteSucesso)) {
+          continue;
+        }
 
-              $arrObjTramites = $this->consultarTramites($objTramiteDTO->getNumIdTramite());
-              if (empty($arrObjTramites)) {
-                  return null;
-              }
+        $arrObjTramites = $this->consultarTramites($objTramiteDTO->getNumIdTramite());
+        if (empty($arrObjTramites)) {
+            return null;
+        }
 
-              return $this->verificarMultiplosOrgaosMetadados($arrObjTramites[0]);
-          }
-      } catch (Exception $e) {
-          LogSEI::getInstance()->gravar("Erro ao identificar a natureza do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
+        return $this->verificarMultiplosOrgaosMetadados($arrObjTramites[0]);
       }
+    } catch (Exception $e) {
+        LogSEI::getInstance()->gravar("Erro ao identificar a natureza do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
+    }
 
       return null;
   }
@@ -3595,11 +3595,11 @@ class ProcessoEletronicoRN extends InfraRN
           ? $objMetadados->propriedadesAdicionais
           : [];
 
-      foreach ($propriedadesAdicionais as $valor) {
-          if ($valor->chave === 'multiplosOrgaos' && $valor->valor === 'true') {
-              return true;
-          }
+    foreach ($propriedadesAdicionais as $valor) {
+      if ($valor->chave === 'multiplosOrgaos' && $valor->valor === 'true') {
+          return true;
       }
+    }
 
       return false;
   }
