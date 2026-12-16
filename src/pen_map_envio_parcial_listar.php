@@ -130,7 +130,12 @@ try {
 
         $strCssTr = ($strCssTr == 'infraTrClara') ? 'infraTrEscura' : 'infraTrClara';
 
-        $strResultado .= '<tr class="' . $strCssTr . '">';
+        $numProcessosAbertos = $objPenRestricaoEnvioComponentesDigitaisRN->contarProcessosAbertosDestino(
+            $objPenRestricaoEnvioComponentesDigitaisDTO->getNumIdEstrutura(),
+            $objPenRestricaoEnvioComponentesDigitaisDTO->getNumIdUnidadePen()
+        );
+        $strResultado .= '<tr class="' . $strCssTr . '" data-processos-abertos="' . $numProcessosAbertos
+        . '" data-unidade="' . PaginaSEI::tratarHTML($objPenRestricaoEnvioComponentesDigitaisDTO->getStrStrUnidadePen()) . '">';
         $strResultado .= '<td>'
         . $objPaginaSEI->getTrCheck(
             $index,
@@ -276,9 +281,24 @@ $acaoOrigem=$_GET['acao_origem']; ?>
     return true;
   }
 
+  function montarAvisoProcessosAbertos(linhas) {
+    var arrAvisos = [];
+    linhas.each(function() {
+      var linha = jQuery(this);
+      if (parseInt(linha.attr('data-processos-abertos'), 10) > 0) {
+        arrAvisos.push('A unidade de destino ' + linha.attr('data-unidade') + ' possui processo(s) aberto(s) tramitados com este sistema. Desabilitar o envio aberto de processos fará com que os novos processos sejam tramitados de forma fechada para esse destino.');
+      }
+    });
+    return arrAvisos.join('\n\n');
+  }
+
   function onCLickLinkDelete(url, link) {
     var row = jQuery(link).parents('tr:first');
     var strTipoDocumento = row.find('td:eq(4)').text();
+    var strAviso = montarAvisoProcessosAbertos(row);
+    if (strAviso != '' && !confirm(strAviso)) {
+      return;
+    }
 
     if (confirm('Confirma a exclusão do mapeamento de envio parcial para "' + strTipoDocumento + '"?')) {
       window.location = url;
@@ -302,6 +322,10 @@ $acaoOrigem=$_GET['acao_origem']; ?>
       var len = jQuery('input[name*=chkInfraItem]:checked').length;
 
       if (len > 0) {
+        var strAviso = montarAvisoProcessosAbertos(jQuery('input[name*=chkInfraItem]:checked').closest('tr'));
+        if (strAviso != '' && !confirm(strAviso)) {
+          return;
+        }
         if (confirm('Confirma a exclusão de ' + len + ' mapeamento(s) ?')) {
           var form = jQuery('#frmAcompanharEstadoProcesso');
           form.attr('action', '<?php print $objSessaoSEI->assinarLink('controlador.php?acao=pen_map_envio_parcial_excluir&acao_origem=' . $acaoOrigem . '&acao_retorno=pen_map_envio_parcial_listar'); ?>');

@@ -150,6 +150,7 @@ try {
         $objExpedirProcedimentosRN = new ExpedirProcedimentoRN();
         $repositorios = $objExpedirProcedimentosRN->listarRepositoriosDeEstruturas();
 
+      $numProcessosAbertos = 0;
       if (array_key_exists('Id', $_GET) && !empty($_GET['Id'])) {
           $objPenRestricaoEnvioComponentesDigitaisDTO = new PenRestricaoEnvioComponentesDigitaisDTO();
           $objPenRestricaoEnvioComponentesDigitaisDTO->retDblId();
@@ -168,6 +169,13 @@ try {
             $hdnIdUnidade = $objPenRestricaoEnvioComponentesDigitaisDTO->getNumIdUnidadePen();
             $strNomeUnidade = $objPenRestricaoEnvioComponentesDigitaisDTO->getStrStrUnidadePen();
             $sinMultiplosOrgaos = $objPenRestricaoEnvioComponentesDigitaisDTO->getStrSinMultiplosOrgaos();
+
+            // Conta os processos abertos da unidade original: a troca de unidade ou a desmarcacao do envio aberto
+            // tira o destino original do mapeamento, entao o aviso vale para qualquer mapeamento existente
+            $numProcessosAbertos = $objPenRestricaoEnvioComponentesDigitaisRN->contarProcessosAbertosDestino(
+                $numIdRepositorio,
+                $hdnIdUnidade
+            );
         }
       }
 
@@ -349,6 +357,24 @@ $objPaginaSEI->montarJavaScript();
     });
   });
 
+  function montarAvisoProcessosAbertos(strUnidade) {
+    return 'A unidade de destino ' + strUnidade + ' possui processo(s) aberto(s) tramitados com este sistema. Desabilitar o envio aberto de processos fará com que os novos processos sejam tramitados de forma fechada para esse destino.';
+  }
+
+  function confirmarDesmarcarEnvioAberto() {
+    var intProcessosAbertos = parseInt(document.getElementById('hdnProcessosAbertos').value, 10) || 0;
+    if (intProcessosAbertos <= 0) {
+      return true;
+    }
+    var bolEnvioAbertoOriginal = document.getElementById('hdnSinMultiplosOrgaosOriginal').value == 'S';
+    var bolEnvioAbertoMantido = document.getElementById('sinMultiplosOrgaos').checked;
+    var bolUnidadeAlterada = document.getElementById('hdnIdUnidade').value != document.getElementById('hdnIdUnidadeOriginal').value;
+    if (bolUnidadeAlterada || (bolEnvioAbertoOriginal && !bolEnvioAbertoMantido)) {
+      return confirm(montarAvisoProcessosAbertos(document.getElementById('hdnUnidadeProcessosAbertos').value));
+    }
+    return true;
+  }
+
   function inicializar() {
     objLupaUnidadesAdministrativas = new infraLupaSelect(
       'selRepositorioEstruturas',
@@ -492,7 +518,7 @@ $objPaginaSEI->montarJavaScript();
 $objPaginaSEI->fecharHead();
 $objPaginaSEI->abrirBody($strTitulo, 'onload="infraEfeitoTabelas(); inicializar();"');
 ?>
-<form id="frmGravarOrgaoExterno" name="frmGravarOrgaoExterno" method="post" action="<?php echo $strLinkValidacao ?>">
+<form id="frmGravarOrgaoExterno" name="frmGravarOrgaoExterno" method="post" action="<?php echo $strLinkValidacao ?>" onsubmit="return confirmarDesmarcarEnvioAberto();">
   <?php $objPaginaSEI->montarBarraComandosSuperior($arrComandos); ?>
 
   <div id="divRepositorioEstruturas" class="infraAreaDados" style="height: 4.5em;">
@@ -533,6 +559,10 @@ $objPaginaSEI->abrirBody($strTitulo, 'onload="infraEfeitoTabelas(); inicializar(
   </div>
 
   <input type="hidden" id="hdnErrosValidacao" name="hdnErrosValidacao" value="<?php echo $bolErrosValidacao ?>" />
+  <input type="hidden" id="hdnSinMultiplosOrgaosOriginal" value="<?php echo ($sinMultiplosOrgaos ?? '') === 'S' ? 'S' : 'N' ?>" />
+  <input type="hidden" id="hdnProcessosAbertos" value="<?php echo (int) $numProcessosAbertos ?>" />
+  <input type="hidden" id="hdnIdUnidadeOriginal" value="<?php echo PaginaSEI::tratarHTML($hdnIdUnidade ?? '') ?>" />
+  <input type="hidden" id="hdnUnidadeProcessosAbertos" value="<?php echo PaginaSEI::tratarHTML($strNomeUnidade ?? '') ?>" />
   <input type="hidden" id="hdnUnidadesAdministrativas" name="hdnUnidadesAdministrativas" value="" />
 
 </form>

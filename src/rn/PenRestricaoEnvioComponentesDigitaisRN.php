@@ -23,6 +23,88 @@ class PenRestricaoEnvioComponentesDigitaisRN extends InfraRN
       return $this->contar($objDTO) > 0;
   }
 
+  /**
+   * Conta os processos abertos (envio aberto e sincronizado) cujo ultimo tramite de envio foi para o
+   * destino mapeado (repositorio + unidade do PEN). Usado para avisar, antes de excluir o mapeamento ou
+   * desabilitar o envio aberto, que os novos envios para o destino passarao a ser feitos de forma fechada.
+   *
+   * @param  int|string $numIdRepositorio Repositorio de estruturas do destino
+   * @param  int|string $numIdUnidadePen  Unidade do PEN (estrutura) de destino
+   * @return int
+   */
+  public function contarProcessosAbertosDestino($numIdRepositorio, $numIdUnidadePen)
+  {
+    if (InfraString::isBolVazia($numIdRepositorio) || InfraString::isBolVazia($numIdUnidadePen)) {
+      return 0;
+    }
+
+    $objBanco = $this->getObjInfraIBanco();
+
+    // 1) Processos com tramite de envio para o destino
+    $objTramiteDTO = new TramiteDTO();
+    $objTramiteDTO->retNumIdProcedimento();
+    $objTramiteDTO->setNumIdRepositorioDestino($numIdRepositorio);
+    $objTramiteDTO->setNumIdEstruturaDestino($numIdUnidadePen);
+    $objTramiteDTO->setStrStaTipoTramite(ProcessoEletronicoRN::$STA_TIPO_TRAMITE_ENVIO);
+    $objTramiteDTO->setStrStaTipoProtocolo(ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO);
+    $arrObjTramiteDTO = (new TramiteBD($objBanco))->listar($objTramiteDTO);
+
+    $arrIdProcedimento = array_values(array_unique(array_map(
+        function ($objTramite) {
+          return $objTramite->getNumIdProcedimento();
+        },
+        $arrObjTramiteDTO
+    )));
+    if (empty($arrIdProcedimento)) {
+      return 0;
+    }
+
+    // 2) Mantem apenas os processos cujo ultimo tramite de envio foi para este destino
+    $objTramiteDTO = new TramiteDTO();
+    $objTramiteDTO->retNumIdProcedimento();
+    $objTramiteDTO->retNumIdRepositorioDestino();
+    $objTramiteDTO->retNumIdEstruturaDestino();
+    $objTramiteDTO->setNumIdProcedimento($arrIdProcedimento, InfraDTO::$OPER_IN);
+    $objTramiteDTO->setStrStaTipoTramite(ProcessoEletronicoRN::$STA_TIPO_TRAMITE_ENVIO);
+    $objTramiteDTO->setStrStaTipoProtocolo(ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO);
+    $objTramiteDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_DESC);
+    $arrObjTramiteDTO = (new TramiteBD($objBanco))->listar($objTramiteDTO);
+
+    $arrUltimoEnvioParaDestino = [];
+    foreach ($arrObjTramiteDTO as $objTramite) {
+      $numIdProcedimento = $objTramite->getNumIdProcedimento();
+      if (isset($arrUltimoEnvioParaDestino[$numIdProcedimento])) {
+        continue;
+      }
+      $arrUltimoEnvioParaDestino[$numIdProcedimento] = (
+          $objTramite->getNumIdRepositorioDestino() == $numIdRepositorio
+          && $objTramite->getNumIdEstruturaDestino() == $numIdUnidadePen
+      );
+    }
+    $arrIdProcedimento = array_keys(array_filter($arrUltimoEnvioParaDestino));
+    if (empty($arrIdProcedimento)) {
+      return 0;
+    }
+
+    // 3) Processos enviados no modo aberto e sincronizado (multiplos orgaos)
+    $objAtividadeDTO = new AtividadeDTO();
+    $objAtividadeDTO->retDblIdProtocolo();
+    $objAtividadeDTO->setDblIdProtocolo($arrIdProcedimento, InfraDTO::$OPER_IN);
+    $objAtividadeDTO->setNumIdTarefa(
+        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS)
+    );
+    $arrObjAtividadeDTO = (new AtividadeBD($objBanco))->listar($objAtividadeDTO);
+
+    $arrIdAbertos = array_unique(array_map(
+        function ($objAtividade) {
+          return $objAtividade->getDblIdProtocolo();
+        },
+        $arrObjAtividadeDTO
+    ));
+
+    return count($arrIdAbertos);
+  }
+
 
     /**
      * Inicializa o obj do banco da Infra
