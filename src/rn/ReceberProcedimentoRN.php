@@ -98,7 +98,7 @@ class ReceberProcedimentoRN extends InfraRN
           // Verificar se precisa reordenar processo
           $this->validarReordenacaoProcesso($objMetadadosProcedimento, $objProcedimentoDTO);
 
-          $this->validarPedidoSincronizacaoMultiplosOrgaos($objProcedimentoDTO);
+          $this->validarPedidoSincronizacaoMultiplosOrgaos($objProcedimentoDTO, $parNumIdentificacaoTramite);
       }
     } catch(Exception $e) {
         $mensagemErro = InfraException::inspecionar($e);
@@ -2994,7 +2994,7 @@ class ReceberProcedimentoRN extends InfraRN
 
   }
 
-  private function adicionarAtividadeTramiteMultiplosOrgao(ProcedimentoDTO $objProcedimentoDTO) 
+  private function adicionarAtividadeTramiteMultiplosOrgao(ProcedimentoDTO $objProcedimentoDTO, $numIdTramite = null) 
   {
     $arrTiProcessoEletronico = [
       ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS),
@@ -3031,9 +3031,9 @@ class ReceberProcedimentoRN extends InfraRN
             break;
 
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS):
+          // Sem andamento de "pedido de envio para múltiplos órgãos": apenas conclui o pedido de sincronização manual.
           $objAtividadeRN->concluirRN0726([$objAtividadeDTO]);
-          $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS);
-            break;
+            return;
 
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS):
           $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS_REMETENTE);
@@ -3127,6 +3127,12 @@ class ReceberProcedimentoRN extends InfraRN
     $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
     $objAtributoAndamentoRN = new AtributoAndamentoRN();
     $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+
+    if (!empty($numIdTramite)) {
+      // Unidade contraparte do recebimento: a origem (remetente do trâmite)
+      $objProcessoEletronicoRN = new ProcessoEletronicoRN();
+      $objProcessoEletronicoRN->gravarAtributoUnidadeAndamento($objAtividadeDTO->getNumIdAtividade(), $numIdTramite, 'remetente');
+    }
   }
 
   private function enviarProcedimentoUnidade(ProcedimentoDTO $parObjProcedimentoDTO, $parUnidadeDestino = null, $retransmissao = false)
@@ -3552,12 +3558,12 @@ class ReceberProcedimentoRN extends InfraRN
     }
   }
 
-  protected function validarPedidoSincronizacaoMultiplosOrgaos($parObjProcedimentoDTO)
+  protected function validarPedidoSincronizacaoMultiplosOrgaos($parObjProcedimentoDTO, $parNumIdTramite = null)
   {
     try {
       $objProcessoEletronicoRN = new ProcessoEletronicoRN();
       if ($objProcessoEletronicoRN->validarProcessoMultiplosOrgaos($parObjProcedimentoDTO->getDblIdProcedimento())) {
-        $this->adicionarAtividadeTramiteMultiplosOrgao($parObjProcedimentoDTO);
+        $this->adicionarAtividadeTramiteMultiplosOrgao($parObjProcedimentoDTO, $parNumIdTramite);
       }
     } catch (Exception $e) {
         $mensagemErro = InfraException::inspecionar($e);

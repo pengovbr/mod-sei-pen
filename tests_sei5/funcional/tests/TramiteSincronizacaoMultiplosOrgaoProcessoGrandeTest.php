@@ -351,8 +351,8 @@ class TramiteSincronizacaoMultiplosOrgaoProcessoGrandeTest extends FixtureCenari
 
     $this->paginaProcesso->navegarParaConsultarAndamentos();
     $this->assertTrue(
-      $this->paginaProcesso->validarHistorioSincronizacao("Pedido de sincronização manual múltiplos órgãos"),
-      'Pedido de sincronização manual múltiplos órgãos não encontrado nos andamentos do processo.'
+      $this->paginaProcesso->validarHistorioSincronizacao("O pedido de sincronização foi enviado para a unidade"),
+      'O pedido de sincronização foi enviado para a unidade não encontrado nos andamentos do processo.'
     );
 
     if (DESATIVAR_AGENDAMENTO == 'true') {
@@ -391,8 +391,8 @@ class TramiteSincronizacaoMultiplosOrgaoProcessoGrandeTest extends FixtureCenari
       try {
         $this->paginaProcesso->navegarParaConsultarAndamentos();
         $this->assertTrue(
-          $this->paginaProcesso->validarHistorioSincronizacao("Pedido de sincronização múltiplos órgãos recebida"), 
-          'Pedido de sincronização múltiplos órgãos recebida não encontrada nos andamentos do processo.'
+          $this->paginaProcesso->validarHistorioSincronizacao("O pedido de sincronização da unidade"), 
+          'O pedido de sincronização da unidade não encontrada nos andamentos do processo.'
         );
           return true;
       } catch (AssertionFailedError $e) {
@@ -434,8 +434,8 @@ class TramiteSincronizacaoMultiplosOrgaoProcessoGrandeTest extends FixtureCenari
 
     $this->paginaProcesso->navegarParaConsultarAndamentos();
     $this->assertTrue(
-      $this->paginaProcesso->validarHistorioSincronizacao("Pedido de sincronização manual múltiplos órgãos"), 
-      'Pedido de sincronização manual múltiplos órgãos não encontrada nos andamentos do processo.'
+      $this->paginaProcesso->validarHistorioSincronizacao("O pedido de sincronização foi enviado para a unidade"), 
+      'O pedido de sincronização foi enviado para a unidade não encontrada nos andamentos do processo.'
     );
 
     // listar documentos do Processo Principal
