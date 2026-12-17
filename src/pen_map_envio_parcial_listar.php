@@ -125,15 +125,28 @@ try {
       $strResultado .= '</tr>' . "\n";
       $strCssTr = '';
 
+      // Contagem dos processos abertos de todos os destinos da página de uma vez, para não varrer os
+      // trâmites uma vez por linha exibida
+      $arrDestinos = [];
+    foreach ($arrObjPenRestricaoEnvioComponentesDigitaisDTO as $objDestinoDTO) {
+        $arrDestinos[] = [
+        'repositorio' => $objDestinoDTO->getNumIdEstrutura(),
+        'unidade' => $objDestinoDTO->getNumIdUnidadePen(),
+        ];
+    }
+
+      $arrProcessosAbertos = $objPenRestricaoEnvioComponentesDigitaisRN->contarProcessosAbertosPorDestino($arrDestinos);
+
       $index = 0;
     foreach ($arrObjPenRestricaoEnvioComponentesDigitaisDTO as $objPenRestricaoEnvioComponentesDigitaisDTO) {
 
         $strCssTr = ($strCssTr == 'infraTrClara') ? 'infraTrEscura' : 'infraTrClara';
 
-        $numProcessosAbertos = $objPenRestricaoEnvioComponentesDigitaisRN->contarProcessosAbertosDestino(
+        $strChaveDestino = PenRestricaoEnvioComponentesDigitaisRN::montarChaveDestino(
             $objPenRestricaoEnvioComponentesDigitaisDTO->getNumIdEstrutura(),
             $objPenRestricaoEnvioComponentesDigitaisDTO->getNumIdUnidadePen()
         );
+        $numProcessosAbertos = $arrProcessosAbertos[$strChaveDestino] ?? 0;
         $strResultado .= '<tr class="' . $strCssTr . '" data-processos-abertos="' . $numProcessosAbertos
         . '" data-unidade="' . PaginaSEI::tratarHTML($objPenRestricaoEnvioComponentesDigitaisDTO->getStrStrUnidadePen()) . '">';
         $strResultado .= '<td>'
@@ -292,15 +305,17 @@ $acaoOrigem=$_GET['acao_origem']; ?>
     return arrAvisos.join('\n\n');
   }
 
+  function montarConfirmacaoExclusao(linhas, strPergunta) {
+    var strAviso = montarAvisoProcessosAbertos(linhas);
+    return strAviso == '' ? strPergunta : strAviso + '\n\n' + strPergunta;
+  }
+
   function onCLickLinkDelete(url, link) {
     var row = jQuery(link).parents('tr:first');
     var strTipoDocumento = row.find('td:eq(4)').text();
-    var strAviso = montarAvisoProcessosAbertos(row);
-    if (strAviso != '' && !confirm(strAviso)) {
-      return;
-    }
+    var strPergunta = 'Confirma a exclusão do mapeamento de envio parcial para "' + strTipoDocumento + '"?';
 
-    if (confirm('Confirma a exclusão do mapeamento de envio parcial para "' + strTipoDocumento + '"?')) {
+    if (confirm(montarConfirmacaoExclusao(row, strPergunta))) {
       window.location = url;
     }
   }
@@ -322,11 +337,10 @@ $acaoOrigem=$_GET['acao_origem']; ?>
       var len = jQuery('input[name*=chkInfraItem]:checked').length;
 
       if (len > 0) {
-        var strAviso = montarAvisoProcessosAbertos(jQuery('input[name*=chkInfraItem]:checked').closest('tr'));
-        if (strAviso != '' && !confirm(strAviso)) {
-          return;
-        }
-        if (confirm('Confirma a exclusão de ' + len + ' mapeamento(s) ?')) {
+        var linhas = jQuery('input[name*=chkInfraItem]:checked').closest('tr');
+        var strPergunta = 'Confirma a exclusão de ' + len + ' mapeamento(s) ?';
+
+        if (confirm(montarConfirmacaoExclusao(linhas, strPergunta))) {
           var form = jQuery('#frmAcompanharEstadoProcesso');
           form.attr('action', '<?php print $objSessaoSEI->assinarLink('controlador.php?acao=pen_map_envio_parcial_excluir&acao_origem=' . $acaoOrigem . '&acao_retorno=pen_map_envio_parcial_listar'); ?>');
           form.submit();

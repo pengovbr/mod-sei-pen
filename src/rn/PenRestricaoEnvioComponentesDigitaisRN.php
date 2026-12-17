@@ -24,9 +24,9 @@ class PenRestricaoEnvioComponentesDigitaisRN extends InfraRN
   }
 
   /**
-   * Conta os processos abertos (envio aberto e sincronizado) cujo ultimo tramite de envio foi para o
-   * destino mapeado (repositorio + unidade do PEN). Usado para avisar, antes de excluir o mapeamento ou
-   * desabilitar o envio aberto, que os novos envios para o destino passarao a ser feitos de forma fechada.
+   * Conta os processos abertos (envio aberto e sincronizado) ja tramitados com o destino mapeado
+   * (repositorio + unidade do PEN). Usado para avisar, antes de excluir o mapeamento ou desabilitar o
+   * envio aberto, que os novos envios para o destino passarao a ser feitos de forma fechada.
    *
    * @param  int|string $numIdRepositorio Repositorio de estruturas do destino
    * @param  int|string $numIdUnidadePen  Unidade do PEN (estrutura) de destino
@@ -34,75 +34,159 @@ class PenRestricaoEnvioComponentesDigitaisRN extends InfraRN
    */
   public function contarProcessosAbertosDestino($numIdRepositorio, $numIdUnidadePen)
   {
-    if (InfraString::isBolVazia($numIdRepositorio) || InfraString::isBolVazia($numIdUnidadePen)) {
-      return 0;
+    $arrContagem = $this->contarProcessosAbertosPorDestino(
+        [['repositorio' => $numIdRepositorio, 'unidade' => $numIdUnidadePen]]
+    );
+
+    return $arrContagem[self::montarChaveDestino($numIdRepositorio, $numIdUnidadePen)] ?? 0;
+  }
+
+  /**
+   * Conta, para cada destino informado, os processos abertos (envio aberto e sincronizado) ja
+   * tramitados com aquele destino. A contagem de todos os destinos e feita junto, em um numero fixo de
+   * consultas, para que a listagem de mapeamentos nao faca uma varredura de tramites por linha exibida.
+   *
+   * Nao filtra pelo ultimo tramite de envio: no modo aberto e sincronizado o mesmo processo fica aberto
+   * em varios destinos ao mesmo tempo, com um NRE por destino (ver
+   * ExpedirProcedimentoRN::buscarNRETramitadoAnteriormenteConcluido), entao considerar apenas o envio
+   * mais recente deixaria sem aviso justamente os demais destinos ainda abertos (#1315).
+   *
+   * @param  array $arrDestinos Destinos no formato ['repositorio' => int, 'unidade' => int]
+   * @return array Mapa 'repositorio:unidade' => quantidade de processos abertos
+   */
+  public function contarProcessosAbertosPorDestino(array $arrDestinos)
+  {
+    $arrContagem = [];
+    $arrIdRepositorio = [];
+    $arrIdUnidadePen = [];
+    foreach ($arrDestinos as $arrDestino) {
+      $numIdRepositorio = $arrDestino['repositorio'] ?? null;
+      $numIdUnidadePen = $arrDestino['unidade'] ?? null;
+      if (InfraString::isBolVazia($numIdRepositorio) || InfraString::isBolVazia($numIdUnidadePen)) {
+        continue;
+      }
+
+      $arrContagem[self::montarChaveDestino($numIdRepositorio, $numIdUnidadePen)] = 0;
+      $arrIdRepositorio[(int) $numIdRepositorio] = (int) $numIdRepositorio;
+      $arrIdUnidadePen[(int) $numIdUnidadePen] = (int) $numIdUnidadePen;
     }
 
-    $objBanco = $this->getObjInfraIBanco();
-
-    // 1) Processos com tramite de envio para o destino
-    $objTramiteDTO = new TramiteDTO();
-    $objTramiteDTO->retNumIdProcedimento();
-    $objTramiteDTO->setNumIdRepositorioDestino($numIdRepositorio);
-    $objTramiteDTO->setNumIdEstruturaDestino($numIdUnidadePen);
-    $objTramiteDTO->setStrStaTipoTramite(ProcessoEletronicoRN::$STA_TIPO_TRAMITE_ENVIO);
-    $objTramiteDTO->setStrStaTipoProtocolo(ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO);
-    $arrObjTramiteDTO = (new TramiteBD($objBanco))->listar($objTramiteDTO);
-
-    $arrIdProcedimento = array_values(array_unique(array_map(
-        function ($objTramite) {
-          return $objTramite->getNumIdProcedimento();
-        },
-        $arrObjTramiteDTO
-    )));
-    if (empty($arrIdProcedimento)) {
-      return 0;
+    if (empty($arrContagem)) {
+      return $arrContagem;
     }
 
-    // 2) Mantem apenas os processos cujo ultimo tramite de envio foi para este destino
+    // 1) Processos com tramite de envio para os destinos informados
+    $arrIdProcedimentoPorDestino = $this->listarProcessosTramitadosPorDestino(
+        array_values($arrIdRepositorio),
+        array_values($arrIdUnidadePen),
+        $arrContagem
+    );
+
+    // 2) Dentre eles, os enviados no modo aberto e sincronizado (multiplos orgaos)
+    $arrIdProcedimento = [];
+    foreach ($arrIdProcedimentoPorDestino as $arrIdProcedimentoDestino) {
+      $arrIdProcedimento += $arrIdProcedimentoDestino;
+    }
+
+    $arrIdProcedimentoAberto = $this->listarProcessosEnviadosAbertos(array_keys($arrIdProcedimento));
+
+    foreach ($arrIdProcedimentoPorDestino as $strChaveDestino => $arrIdProcedimentoDestino) {
+      $arrContagem[$strChaveDestino] = count(
+          array_intersect_key($arrIdProcedimentoDestino, $arrIdProcedimentoAberto)
+      );
+    }
+
+    return $arrContagem;
+  }
+
+  /**
+   * Chave que identifica o destino de um envio (repositorio de estruturas + unidade do PEN)
+   *
+   * @param  int|string $numIdRepositorio Repositorio de estruturas do destino
+   * @param  int|string $numIdUnidadePen  Unidade do PEN (estrutura) de destino
+   * @return string
+   */
+  public static function montarChaveDestino($numIdRepositorio, $numIdUnidadePen)
+  {
+    return ((int) $numIdRepositorio) . ':' . ((int) $numIdUnidadePen);
+  }
+
+  /**
+   * Processos com tramite de envio para cada um dos destinos informados.
+   *
+   * O banco e consultado com o conjunto de repositorios e o conjunto de unidades (produto cartesiano
+   * dos destinos), em consulta unica; o par exato de cada tramite e conferido em memoria, descartando
+   * as combinacoes que nao correspondem a nenhum destino informado.
+   *
+   * @param  array $arrIdRepositorio   Repositorios dos destinos
+   * @param  array $arrIdUnidadePen    Unidades (estruturas) dos destinos
+   * @param  array $arrDestinosValidos Mapa com as chaves dos destinos informados
+   * @return array Mapa 'repositorio:unidade' => [idProcedimento => true]
+   */
+  private function listarProcessosTramitadosPorDestino(
+      array $arrIdRepositorio,
+      array $arrIdUnidadePen,
+      array $arrDestinosValidos
+  ) {
     $objTramiteDTO = new TramiteDTO();
+    $objTramiteDTO->setDistinct(true);
     $objTramiteDTO->retNumIdProcedimento();
     $objTramiteDTO->retNumIdRepositorioDestino();
     $objTramiteDTO->retNumIdEstruturaDestino();
-    $objTramiteDTO->setNumIdProcedimento($arrIdProcedimento, InfraDTO::$OPER_IN);
+    $objTramiteDTO->setNumIdRepositorioDestino($arrIdRepositorio, InfraDTO::$OPER_IN);
+    $objTramiteDTO->setNumIdEstruturaDestino($arrIdUnidadePen, InfraDTO::$OPER_IN);
     $objTramiteDTO->setStrStaTipoTramite(ProcessoEletronicoRN::$STA_TIPO_TRAMITE_ENVIO);
     $objTramiteDTO->setStrStaTipoProtocolo(ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO);
-    $objTramiteDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_DESC);
-    $arrObjTramiteDTO = (new TramiteBD($objBanco))->listar($objTramiteDTO);
 
-    $arrUltimoEnvioParaDestino = [];
-    foreach ($arrObjTramiteDTO as $objTramite) {
-      $numIdProcedimento = $objTramite->getNumIdProcedimento();
-      if (isset($arrUltimoEnvioParaDestino[$numIdProcedimento])) {
+    $arrIdProcedimentoPorDestino = [];
+    $objTramiteBD = new TramiteBD($this->getObjInfraIBanco());
+    foreach ($objTramiteBD->listar($objTramiteDTO) as $objTramiteEncontradoDTO) {
+      $strChaveDestino = self::montarChaveDestino(
+          $objTramiteEncontradoDTO->getNumIdRepositorioDestino(),
+          $objTramiteEncontradoDTO->getNumIdEstruturaDestino()
+      );
+      if (!array_key_exists($strChaveDestino, $arrDestinosValidos)) {
         continue;
       }
-      $arrUltimoEnvioParaDestino[$numIdProcedimento] = (
-          $objTramite->getNumIdRepositorioDestino() == $numIdRepositorio
-          && $objTramite->getNumIdEstruturaDestino() == $numIdUnidadePen
-      );
+
+      $arrIdProcedimentoPorDestino[$strChaveDestino][(int) $objTramiteEncontradoDTO->getNumIdProcedimento()] = true;
     }
-    $arrIdProcedimento = array_keys(array_filter($arrUltimoEnvioParaDestino));
+
+    return $arrIdProcedimentoPorDestino;
+  }
+
+  /**
+   * Dentre os processos informados, os que foram enviados no modo aberto e sincronizado
+   *
+   * @param  array $arrIdProcedimento Processos candidatos
+   * @return array Mapa [idProcedimento => true]
+   */
+  private function listarProcessosEnviadosAbertos(array $arrIdProcedimento)
+  {
     if (empty($arrIdProcedimento)) {
-      return 0;
+      return [];
     }
 
-    // 3) Processos enviados no modo aberto e sincronizado (multiplos orgaos)
-    $objAtividadeDTO = new AtividadeDTO();
-    $objAtividadeDTO->retDblIdProtocolo();
-    $objAtividadeDTO->setDblIdProtocolo($arrIdProcedimento, InfraDTO::$OPER_IN);
-    $objAtividadeDTO->setNumIdTarefa(
-        ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS)
+    $numIdTarefa = ProcessoEletronicoRN::obterIdTarefaModulo(
+        ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS
     );
-    $arrObjAtividadeDTO = (new AtividadeBD($objBanco))->listar($objAtividadeDTO);
+    $objAtividadeBD = new AtividadeBD($this->getObjInfraIBanco());
 
-    $arrIdAbertos = array_unique(array_map(
-        function ($objAtividade) {
-          return $objAtividade->getDblIdProtocolo();
-        },
-        $arrObjAtividadeDTO
-    ));
+    // Em lotes para nao estourar o limite de expressoes do IN, como no restante do modulo
+    $arrIdProcedimentoAberto = [];
+    foreach (array_chunk($arrIdProcedimento, 500) as $arrIdProcedimentoLote) {
+      $objAtividadeDTO = new AtividadeDTO();
+      $objAtividadeDTO->setDistinct(true);
+      $objAtividadeDTO->retDblIdProtocolo();
+      $objAtividadeDTO->setDblIdProtocolo($arrIdProcedimentoLote, InfraDTO::$OPER_IN);
+      $objAtividadeDTO->setNumIdTarefa($numIdTarefa);
 
-    return count($arrIdAbertos);
+      foreach ($objAtividadeBD->listar($objAtividadeDTO) as $objAtividadeEncontradaDTO) {
+        $arrIdProcedimentoAberto[(int) $objAtividadeEncontradaDTO->getDblIdProtocolo()] = true;
+      }
+    }
+
+    return $arrIdProcedimentoAberto;
   }
 
 
