@@ -240,6 +240,7 @@ class ReceberProcedimentoRN extends InfraRN
     try {
       $this->validarHipoteseLegalPadrao($objProtocolo, $numIdTramite);
       $this->validarDadosDestinatario($parObjMetadadosProcedimento);
+      $this->validarTipoTramiteAlterado($parObjMetadadosProcedimento, $numIdTramite);
       $this->validarComponentesDigitais($objProtocolo, $numIdTramite);
       $this->validarExtensaoComponentesDigitais($numIdTramite, $objProtocolo);
       $this->verificarPermissoesDiretorios($numIdTramite);
@@ -247,6 +248,64 @@ class ReceberProcedimentoRN extends InfraRN
       throw new InfraException("Módulo do Tramita: Erro na validação dos metadados do protocolo do trâmite $numIdTramite. " . $e->getMessage(), $e);  
     }
 
+  }
+
+    /**
+     * Recusa o trâmite quando o tipo do processo (aberto ou fechado) é diferente do tipo de algum trâmite anterior
+     * do mesmo NRE. Processo tramitado fechado deve ser sempre tramitado fechado, e o mesmo vale para o aberto.
+     *
+     * @param  stdClass $parObjMetadadosProcedimento
+     * @param  int      $parNumIdTramite
+     * @return void
+     */
+  private function validarTipoTramiteAlterado($parObjMetadadosProcedimento, $parNumIdTramite)
+    {
+      $bolMantemAberto = $this->processoMantemAbertoNosMetadados($parObjMetadadosProcedimento);
+      $strNumeroRegistro = $parObjMetadadosProcedimento->metadados->NRE;
+
+      $arrObjTramitesAnteriores = $this->objProcessoEletronicoRN->consultarTramitesTodos(null, $strNumeroRegistro);
+    foreach ($arrObjTramitesAnteriores as $objTramiteAnterior) {
+        // Trâmites cancelados ou recusados nunca foram aceitos pelo destinatário, portanto não definem o tipo do processo
+      $arrSituacoesIgnoradas = [
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO_AUTOMATICAMENTE,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECUSADO,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CIENCIA_RECUSA,
+      ];
+      $numSituacaoAnterior = isset($objTramiteAnterior->situacaoAtual) ? intval($objTramiteAnterior->situacaoAtual) : null;
+      if ($objTramiteAnterior->IDT == $parNumIdTramite || in_array($numSituacaoAnterior, $arrSituacoesIgnoradas, true)) {
+          continue;
+      }
+
+        $objMetadadosAnterior = $this->objProcessoEletronicoRN->solicitarMetadados($objTramiteAnterior->IDT);
+      if ($this->processoMantemAbertoNosMetadados($objMetadadosAnterior) !== $bolMantemAberto) {
+          $objProtocolo = ProcessoEletronicoRN::obterProtocoloDosMetadados($parObjMetadadosProcedimento);
+          $strMensagem = 'O processo ' . $objProtocolo->protocolo . ' foi recusado pois não é permitido que o tipo da tramitação seja alterado de aberto para fechado ou vice-versa. OBS: A recusa é uma das três formas de conclusão de trâmite. Portanto, não é um erro.';
+          $this->objProcessoEletronicoRN->recusarTramite($parNumIdTramite, $strMensagem, ProcessoEletronicoRN::MTV_RCSR_TRAM_CD_OUTROU);
+          throw new InfraException(sprintf('Tipo do trâmite %s difere do trâmite anterior %s. Motivo da Recusa no Barramento: %s', $parNumIdTramite, $objTramiteAnterior->IDT, $strMensagem));
+      }
+    }
+  }
+
+    /**
+     * Indica se os metadados do trâmite identificam processo aberto/sincronizado (propriedade adicional multiplosOrgaos=true).
+     * Sem essa propriedade, o processo é tramitado fechado.
+     *
+     * @param  stdClass $parObjMetadados
+     * @return bool
+     */
+  private function processoMantemAbertoNosMetadados($parObjMetadados)
+    {
+      $arrPropriedadesAdicionais = (isset($parObjMetadados->propriedadesAdicionais) && is_array($parObjMetadados->propriedadesAdicionais))
+          ? $parObjMetadados->propriedadesAdicionais
+          : [];
+    foreach ($arrPropriedadesAdicionais as $propriedade) {
+      if (($propriedade->chave ?? null) === 'multiplosOrgaos' && ($propriedade->valor ?? null) === 'true') {
+          return true;
+      }
+    }
+
+      return false;
   }
 
     /**
