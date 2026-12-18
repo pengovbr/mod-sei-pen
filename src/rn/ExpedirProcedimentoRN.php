@@ -150,6 +150,7 @@ class ExpedirProcedimentoRN extends InfraRN
             $objExpedirProcedimentoDTO->getNumIdRepositorioDestino(),
             $objExpedirProcedimentoDTO->getBolSinMultiplosOrgaos()
         );
+        $this->validarNaturezaTramiteExpedicao($objInfraException, $objProcedimentoDTO, $objExpedirProcedimentoDTO->getBolSinMultiplosOrgaos());
 
         //Apresentao da mensagens de validao na janela da barra de progresso
       if($objInfraException->contemValidacoes()) {
@@ -3159,6 +3160,36 @@ class ExpedirProcedimentoRN extends InfraRN
         $objInfraException->adicionarValidacao($mensagem, $strAtributoValidacao);
       }
     }
+  }
+
+  /**
+   * Garante que o envio mantenha a natureza do processo (aberto/fechado) definida pelo primeiro tramite concluido.
+   *
+   * @param InfraException $objInfraException Instância da classe de exceção para registro dos erros
+   * @param ProcedimentoDTO $objProcedimentoDTO Informações sobre o procedimento a ser enviado
+   * @param bool $bolSinMultiplosOrgaos Indica se o envio é sem múltiplos órgãos
+   * @param string|null $strAtributoValidacao Índice para o InfraException separar os processos
+   *
+   * @return void
+   *
+   * @throws InfraException Lança uma exceção caso a validação falhe.
+   */
+  public function validarNaturezaTramiteExpedicao(InfraException $objInfraException, ProcedimentoDTO $objProcedimentoDTO, $bolSinMultiplosOrgaos, $strAtributoValidacao = null)
+  {
+    $bolNaturezaAberta = $this->objProcessoEletronicoRN->obterNaturezaTramiteInicial($objProcedimentoDTO->getDblIdProcedimento());
+    if ($bolNaturezaAberta === null || $bolNaturezaAberta === (bool) $bolSinMultiplosOrgaos) {
+      return;
+    }
+
+    $strProtocolo = $objProcedimentoDTO->getStrProtocoloProcedimentoFormatado();
+    if ($bolNaturezaAberta) {
+      $strMensagem = sprintf('O processo %s foi tramitado inicialmente como aberto (compartilhado com múltiplos órgãos) e não pode ser enviado como fechado.', $strProtocolo);
+    } else {
+      $strMensagem = sprintf('O processo %s foi tramitado inicialmente como fechado e não pode ser enviado como aberto (múltiplos órgãos).', $strProtocolo);
+    }
+
+    LogSEI::getInstance()->gravar($strMensagem, InfraLog::$ERRO);
+    $objInfraException->adicionarValidacao($strMensagem, $strAtributoValidacao);
   }
 
   /**
