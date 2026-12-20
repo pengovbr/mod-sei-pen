@@ -3237,6 +3237,19 @@ class PenAtualizarSeiRN extends PenAtualizadorRN
       $objDTO->unSetTodos();
       $objDTO->setStrIdTarefaModulo($strIdTarefaModulo);
 
+      // Tarefa ja cadastrada (instalacao anterior): atualiza apenas o texto do andamento
+      $objTarefaExistenteDTO = new TarefaDTO();
+      $objTarefaExistenteDTO->retNumIdTarefa();
+      $objTarefaExistenteDTO->retStrNome();
+      $objTarefaExistenteDTO->setStrIdTarefaModulo($strIdTarefaModulo);
+      $objTarefaExistenteDTO = $objBD->consultar($objTarefaExistenteDTO);
+      if ($objTarefaExistenteDTO !== null && $objTarefaExistenteDTO->getStrNome() !== $strNome) {
+        $objTarefaAlterarDTO = new TarefaDTO();
+        $objTarefaAlterarDTO->setNumIdTarefa($objTarefaExistenteDTO->getNumIdTarefa());
+        $objTarefaAlterarDTO->setStrNome($strNome);
+        $objBD->alterar($objTarefaAlterarDTO);
+      }
+
       if ($objBD->contar($objDTO) == 0) {
 
         $objUltimaTarefaDTO = new TarefaDTO();
@@ -3260,11 +3273,11 @@ class PenAtualizarSeiRN extends PenAtualizadorRN
       }
     };
 
-      $fnCadastrar('Envio de processo múltiplos órgãos - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'S', 'N', 'PEN_ENVIO_MULTIPLOS_ORGAOS');
-      $fnCadastrar('Recebimento de processo múltiplos órgãos - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'S', 'N', 'PEN_RECEBIMENTO_MULTIPLOS_ORGAOS');
+      $fnCadastrar('O processo foi enviado aberto para a unidade @UNIDADE@', 'S', 'S', 'N', 'S', 'N', 'PEN_ENVIO_MULTIPLOS_ORGAOS');
+      $fnCadastrar('O processo recebido aberto da unidade @UNIDADE@', 'S', 'S', 'N', 'S', 'N', 'PEN_RECEBIMENTO_MULTIPLOS_ORGAOS');
 
-      $fnCadastrar('Pedido de sincronização manual múltiplos órgãos - @UNIDADE@ - @REPOSITORIO@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS');
-      $fnCadastrar('Pedido de sincronização múltiplos órgãos - @UNIDADE@ - @REPOSITORIO@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS');
+      $fnCadastrar('O pedido de sincronização foi enviado para a unidade @UNIDADE@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS');
+      $fnCadastrar('O pedido de sincronização automático, decorrente da devolução do processo, foi enviado para a unidade @UNIDADE@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS');
       $fnCadastrar('Pedido de sincronização múltiplos órgãos - @UNIDADE@ - @REPOSITORIO@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS_CONCLUIR');
       $fnCadastrar('A sincronização foi concluída com sucesso - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'N', 'N', 'PEN_SINC_MULTIPLOS_ORGAOS_SUCESSO');
 
@@ -3273,14 +3286,14 @@ class PenAtualizarSeiRN extends PenAtualizadorRN
       $fnCadastrar('A sincronização foi interrompida, após o sistema de destino rejeitar a tramitação. @MOTIVO_RECUSA@. OBS: A recusa é uma das três formas de conclusão de trâmite. Portanto, não é um erro', 'S', 'S', 'N', 'S', 'N', 'PEN_SINC_MULTIPLOS_ORGAOS_RECUSA');
       $fnCadastrar('Tramitação externa do processo @PROTOCOLO_FORMATADO@ cancelada. Não é possível sincronizar processos com documentos internos gerados e não assinados.', 'S', 'S', 'N', 'S', 'N', 'PEN_SINC_MULTIPLOS_ORGAOS_CANCELADO_NAO_ASSINADO');
 
-      $fnCadastrar('Pedido de sincronização múltiplos órgãos recebida - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS_RECEBIDO');
+      $fnCadastrar('O pedido de sincronização da unidade @UNIDADE@ foi recebido', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS_RECEBIDO');
       $fnCadastrar('Pedido envio de processo para múltiplos órgãos - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'S', 'N', 'PEN_PEDIDO_ENVIO_MULTIPLOS_ORGAOS');
-      $fnCadastrar('Pedido envio automático de processo para múltiplos órgãos - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS');
+      $fnCadastrar('O pedido de envio automático do processo, para a unidade @UNIDADE@, foi realizado', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS');
       $fnCadastrar('Pedido envio automático de processo para múltiplos órgãos - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'N', 'N', 'PEN_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS_CONCLUIR');
       $fnCadastrar('Processo de envio automático realizado para múltiplos órgãos - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'S', 'N', 'PEN_PROCESSO_AUTO_ENVIO_MULTIPLOS_ORGAOS');
-      $fnCadastrar('Envio de processo múltiplos órgãos para o remetente - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'S', 'N', 'PEN_ENVIO_MULTIPLOS_ORGAOS_REMETENTE');
+      $fnCadastrar('O processo foi enviado aberto, de forma automática, para a unidade @UNIDADE@', 'S', 'S', 'N', 'S', 'N', 'PEN_ENVIO_MULTIPLOS_ORGAOS_REMETENTE');
       $fnCadastrar('A sincronização foi interrompida, após o sistema de destino cancelar a tramitação. @MOTIVO_CANCELAMENTO@', 'S', 'S', 'N', 'S', 'N', 'PEN_SINC_MULTIPLOS_ORGAOS_CANCELADO_ORIGEM');
-      $fnCadastrar('Pedido de sincronização múltiplos órgãos realizada com sucesso - @PROTOCOLO_FORMATADO@', 'S', 'S', 'N', 'S', 'N', 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS_SUCESSO');
+      $fnCadastrar('O pedido de sincronização da unidade @UNIDADE@ foi realizado', 'S', 'S', 'N', 'S', 'N', 'PEN_PEDIDO_SINC_MULTIPLOS_ORGAOS_SUCESSO');
 
       $fnCadastrar('A ordem dos documentos foi alterada automaticamente para a ordem original devido a sincronização de processo para múltiplos órgãos', 'S', 'S', 'N', 'S', 'N', 'PEN_REORDENACAO_AUTOMATICA_PROCESSO');
 

@@ -140,7 +140,8 @@ try {
           throw new InfraException($e->getMessage());
         }
         // Atividade de pedido de sincronização para múltiplos órgãos manual - só adicionada após sucesso na solicitação de sincronização
-        $objProcessoEletronicoRN->gravarAtividadeMultiplosOrgaos($objProcedimentoDTO, $objTramiteDTO->getNumIdTramite(), ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS);
+        // UNIDADE do andamento: a contraparte é quem enviou o processo (remetente do trâmite de recebimento)
+        $objProcessoEletronicoRN->gravarAtividadeMultiplosOrgaos($objProcedimentoDTO, $objTramiteDTO->getNumIdTramite(), ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS, null, '', 'remetente');
       } else {
         $mensagem = 'Já existe uma solicitação de sincronização em andamento para este processo. Aguarde a conclusão antes de tentar novamente.';
         $objInfraException->adicionarValidacao($mensagem);

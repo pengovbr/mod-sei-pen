@@ -3732,7 +3732,41 @@ class ProcessoEletronicoRN extends InfraRN
     }
   }
 
-  public function gravarAtividadeMultiplosOrgaos(ProcedimentoDTO $objProcedimentoDTO, $numIdTramite, $penTarefa, $numIdUnidade = null, $motivoRecusa = '')
+  /**
+   * Grava o atributo UNIDADE (nome da estrutura contraparte do trâmite) em um andamento de múltiplos órgãos.
+   * Falhas não interrompem o fluxo: o andamento permanece sem o nome da unidade.
+   */
+  public function gravarAtributoUnidadeAndamento($numIdAtividade, $numIdTramite, $strLadoUnidade = 'destinatario')
+  {
+    try {
+      $arrObjTramite = $this->consultarTramites($numIdTramite);
+      $objTramite = array_pop($arrObjTramite);
+      if (empty($objTramite) || empty($objTramite->$strLadoUnidade)) {
+        return;
+      }
+
+      $objEstrutura = $this->consultarEstrutura(
+          $objTramite->$strLadoUnidade->identificacaoDoRepositorioDeEstruturas,
+          $objTramite->$strLadoUnidade->numeroDeIdentificacaoDaEstrutura,
+          true
+      );
+      if (empty($objEstrutura) || empty($objEstrutura->nome)) {
+        return;
+      }
+
+      $objAtributoAndamentoDTO = new AtributoAndamentoDTO();
+      $objAtributoAndamentoDTO->setStrNome('UNIDADE');
+      $objAtributoAndamentoDTO->setStrValor($objEstrutura->nome);
+      $objAtributoAndamentoDTO->setStrIdOrigem($objEstrutura->numeroDeIdentificacaoDaEstrutura);
+      $objAtributoAndamentoDTO->setNumIdAtividade($numIdAtividade);
+      $objAtributoAndamentoRN = new AtributoAndamentoRN();
+      $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+    } catch (\Exception $e) {
+      $this->gravarLogDebug("Erro ao gravar unidade do andamento múltiplos órgãos: $e", 0, true);
+    }
+  }
+
+  public function gravarAtividadeMultiplosOrgaos(ProcedimentoDTO $objProcedimentoDTO, $numIdTramite, $penTarefa, $numIdUnidade = null, $motivoRecusa = '', $strLadoUnidade = 'destinatario')
   {
     $objTarefaDTO = new TarefaDTO();
     $objTarefaDTO->retNumIdTarefa();
@@ -3804,9 +3838,10 @@ class ProcessoEletronicoRN extends InfraRN
 
     $objTramite = array_pop($arrObjTramite);
 
+    // UNIDADE: unidade contraparte do evento (destinatario ou remetente do trâmite)
     $objEstrutura = $this->consultarEstrutura(
-        $objTramite->destinatario->identificacaoDoRepositorioDeEstruturas,
-        $objTramite->destinatario->numeroDeIdentificacaoDaEstrutura,
+        $objTramite->$strLadoUnidade->identificacaoDoRepositorioDeEstruturas,
+        $objTramite->$strLadoUnidade->numeroDeIdentificacaoDaEstrutura,
         true
     );
 
@@ -3874,7 +3909,7 @@ class ProcessoEletronicoRN extends InfraRN
     return false;
   }
 
-  public function cadastrarAtividadePedidoSincronizacao(ProcedimentoDTO $objProcedimentoDTO, string $tarefa, $numIdUnidade = null)
+  public function cadastrarAtividadePedidoSincronizacao(ProcedimentoDTO $objProcedimentoDTO, string $tarefa, $numIdUnidade = null, $numIdTramite = null, $strLadoUnidade = 'destinatario')
     {
     try {
         // Unidade explicita evita gravar o andamento na unidade remanescente da sessao
@@ -3934,6 +3969,10 @@ class ProcessoEletronicoRN extends InfraRN
         $objAtributoAndamentoDTO->setNumIdAtividade($objAtividadeDTO->getNumIdAtividade());
         $objAtributoAndamentoRN = new AtributoAndamentoRN();
         $objAtributoAndamentoRN->cadastrarRN1363($objAtributoAndamentoDTO);
+
+      if (!empty($numIdTramite)) {
+        $this->gravarAtributoUnidadeAndamento($objAtividadeDTO->getNumIdAtividade(), $numIdTramite, $strLadoUnidade);
+      }
     } catch (\Exception $e) {
         $this->gravarLogDebug("Erro ao gravar atividade múltiplos órgãos: $e", 0, true);
     }
