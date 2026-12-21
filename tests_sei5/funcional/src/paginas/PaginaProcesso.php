@@ -243,6 +243,49 @@ class PaginaProcesso extends PaginaTeste
       return count($items) > 1 ? array_slice($items, 1) : null;
   }
 
+   public function selecionarDocumentoElegivelParaMovimentacao(): ?string
+    {
+      $this->frame(null);
+      $this->frame('ifrArvore');
+      $elements = $this->elementsByCss('div.infraArvore > a > span[id]');
+
+      if (count($elements) <= 1) {
+          return null;
+      }
+
+      for ($i = 1; $i < count($elements); $i++) {
+          $elements = $this->elementsByCss('div.infraArvore > a > span[id]');
+          $nomeDocumento = $elements[$i]->getText();
+          $linkDocumento = $elements[$i]->findElement(
+              WebDriverBy::xpath('./ancestor::a[1]')
+          );
+          $marcadoresMovidos = $linkDocumento->findElements(
+              WebDriverBy::xpath(".//preceding-sibling::a[1]/img[contains(@src,'svg/documento_movido.svg?')]")
+          );
+
+          if (count($marcadoresMovidos) > 0) {
+              continue;
+          }
+
+          $linkDocumento->click();
+
+          $this->frame(null);
+          $this->frame('ifrConteudoVisualizacao');
+          $acoesMover = $this->elementsByXPath(
+              "//img[contains(@alt, 'Mover Documento para outro Processo')]"
+          );
+
+          if (count($acoesMover) > 0) {
+              return $nomeDocumento;
+          }
+
+          $this->frame(null);
+          $this->frame('ifrArvore');
+      }
+
+      return null;
+  }
+
   private function listarArvoreProcesso(): array
     {
       $this->frame(null);
