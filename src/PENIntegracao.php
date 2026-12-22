@@ -541,9 +541,6 @@ class PENIntegracao extends SeiIntegracao
 
       // Processos que utilizaram envio para múltiplos órgãos têm o ícone de enviado/recebido substituído pelo de tramitação cíclica (#1247)
       $arrMultiplosOrgaos = array_flip($this->listarProcessosMultiplosOrgaos($arrDblIdProcedimento));
-      // ... menos nas unidades que não realizaram o envio aberto, onde a funcionalidade não está
-      // disponível e o processo volta a exibir o ícone genérico de enviado (#1339)
-      $arrEnvioOutraUnidade = array_flip($this->listarProcessosEnvioMultiplosOrgaosOutraUnidade($arrDblIdProcedimento));
       $strIconeEnviado = '<img src="' . $this->getDiretorioImagens() . '/icone-ENVIADO-tramita.png" title="Um trâmite para esse processo foi enviado" />';
       $strIconeRecebido = '<img src="' . $this->getDiretorioImagens() . '/icone-RECEBIDO-tramita.png" title="Um trâmite para esse processo foi recebido" />';
     
@@ -586,7 +583,7 @@ class PENIntegracao extends SeiIntegracao
           continue;
         }
 
-        if (isset($arrMultiplosOrgaos[$dblIdProcedimento]) && !isset($arrEnvioOutraUnidade[$dblIdProcedimento])) {
+        if (isset($arrMultiplosOrgaos[$dblIdProcedimento])) {
           $strIcone = $this->getIconeTramiteMultiplosOrgaos();
         }
 
@@ -645,67 +642,6 @@ class PENIntegracao extends SeiIntegracao
       $objAtividadeDTO->setStrIdTarefaModuloTarefa($arrStrIdTarefaModulo, InfraDTO::$OPER_IN);
       $objAtividadeDTO->retDblIdProtocolo();
       $arrResultado = array_merge($arrResultado, InfraArray::converterArrInfraDTO($objAtividadeBD->listar($objAtividadeDTO), 'IdProtocolo'));
-    }
-
-    return $arrResultado;
-  }
-
-  /**
-   * Retorna, dentre os processos informados, os que foram enviados como abertos (múltiplos órgãos)
-   * por OUTRA unidade do mesmo órgão, onde a unidade atual não pode reenviar o processo (#1339).
-   *
-   * A unidade de envio é a da atividade PEN_ENVIO_MULTIPLOS_ORGAOS, registrada depois do trâmite
-   * concluir com sucesso (ExpedirProcedimentoRN::expedirProcedimentoControlado). Quando a primeira
-   * atividade de múltiplos órgãos é de recebimento, este é o órgão de destino e nada é filtrado:
-   * lá a restrição é a da #1100.
-   *
-   * Consulta apenas o banco local, em lote, como o restante dos ícones do Controle de Processos.
-   *
-   * @param array $arrDblIdProcedimento
-   * @return array ids dos processos enviados por outra unidade
-   */
-  private function listarProcessosEnvioMultiplosOrgaosOutraUnidade(array $arrDblIdProcedimento)
-  {
-    $arrDblIdProcedimento = array_values(array_unique(array_filter($arrDblIdProcedimento)));
-    if (empty($arrDblIdProcedimento)) {
-      return [];
-    }
-
-    $numIdTarefaEnvio = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS);
-    $arrNumIdTarefa = [
-      $numIdTarefaEnvio,
-      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS),
-    ];
-
-    $numIdUnidadeAtual = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
-    $objAtividadeBD = new AtividadeBD(BancoSEI::getInstance());
-    $arrObjPrimeiraAtividadeDTO = [];
-    foreach (array_chunk($arrDblIdProcedimento, 500) as $arrDblIdProcedimentoLote) {
-      $objAtividadePesquisaDTO = new AtividadeDTO();
-      $objAtividadePesquisaDTO->setDblIdProtocolo($arrDblIdProcedimentoLote, InfraDTO::$OPER_IN);
-      $objAtividadePesquisaDTO->setNumIdTarefa($arrNumIdTarefa, InfraDTO::$OPER_IN);
-      $objAtividadePesquisaDTO->retDblIdProtocolo();
-      $objAtividadePesquisaDTO->retNumIdTarefa();
-      $objAtividadePesquisaDTO->retNumIdUnidade();
-      $objAtividadePesquisaDTO->setOrdDthAbertura(InfraDTO::$TIPO_ORDENACAO_ASC);
-      $objAtividadePesquisaDTO->setOrdNumIdAtividade(InfraDTO::$TIPO_ORDENACAO_ASC);
-
-      foreach ($objAtividadeBD->listar($objAtividadePesquisaDTO) as $objAtividadeDTO) {
-        if (!isset($arrObjPrimeiraAtividadeDTO[$objAtividadeDTO->getDblIdProtocolo()])) {
-          $arrObjPrimeiraAtividadeDTO[$objAtividadeDTO->getDblIdProtocolo()] = $objAtividadeDTO;
-        }
-      }
-    }
-
-    $arrResultado = [];
-    foreach ($arrObjPrimeiraAtividadeDTO as $dblIdProcedimento => $objAtividadeDTO) {
-      if ($objAtividadeDTO->getNumIdTarefa() != $numIdTarefaEnvio) {
-        continue;
-      }
-
-      if ($objAtividadeDTO->getNumIdUnidade() != $numIdUnidadeAtual) {
-        $arrResultado[] = $dblIdProcedimento;
-      }
     }
 
     return $arrResultado;
