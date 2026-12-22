@@ -541,9 +541,6 @@ class PENIntegracao extends SeiIntegracao
 
       // Processos que utilizaram envio para múltiplos órgãos têm o ícone de enviado/recebido substituído pelo de tramitação cíclica (#1247)
       $arrMultiplosOrgaos = array_flip($this->listarProcessosMultiplosOrgaos($arrDblIdProcedimento));
-      // ... menos nas unidades que não realizaram o envio aberto, onde a funcionalidade não está
-      // disponível e o processo volta a exibir o ícone genérico de enviado (#1339)
-      $arrEnvioOutraUnidade = array_flip($this->listarProcessosEnvioMultiplosOrgaosOutraUnidade($arrDblIdProcedimento));
       $strIconeEnviado = '<img src="' . $this->getDiretorioImagens() . '/icone-ENVIADO-tramita.png" title="Um trâmite para esse processo foi enviado" />';
       $strIconeRecebido = '<img src="' . $this->getDiretorioImagens() . '/icone-RECEBIDO-tramita.png" title="Um trâmite para esse processo foi recebido" />';
     
@@ -586,7 +583,7 @@ class PENIntegracao extends SeiIntegracao
           continue;
         }
 
-        if (isset($arrMultiplosOrgaos[$dblIdProcedimento]) && !isset($arrEnvioOutraUnidade[$dblIdProcedimento])) {
+        if (isset($arrMultiplosOrgaos[$dblIdProcedimento])) {
           $strIcone = $this->getIconeTramiteMultiplosOrgaos();
         }
 
@@ -645,67 +642,6 @@ class PENIntegracao extends SeiIntegracao
       $objAtividadeDTO->setStrIdTarefaModuloTarefa($arrStrIdTarefaModulo, InfraDTO::$OPER_IN);
       $objAtividadeDTO->retDblIdProtocolo();
       $arrResultado = array_merge($arrResultado, InfraArray::converterArrInfraDTO($objAtividadeBD->listar($objAtividadeDTO), 'IdProtocolo'));
-    }
-
-    return $arrResultado;
-  }
-
-  /**
-   * Retorna, dentre os processos informados, os que foram enviados como abertos (múltiplos órgãos)
-   * por OUTRA unidade do mesmo órgão, onde a unidade atual não pode reenviar o processo (#1339).
-   *
-   * A unidade de envio é a da atividade PEN_ENVIO_MULTIPLOS_ORGAOS, registrada depois do trâmite
-   * concluir com sucesso (ExpedirProcedimentoRN::expedirProcedimentoControlado). Quando a primeira
-   * atividade de múltiplos órgãos é de recebimento, este é o órgão de destino e nada é filtrado:
-   * lá a restrição é a da #1100.
-   *
-   * Consulta apenas o banco local, em lote, como o restante dos ícones do Controle de Processos.
-   *
-   * @param array $arrDblIdProcedimento
-   * @return array ids dos processos enviados por outra unidade
-   */
-  private function listarProcessosEnvioMultiplosOrgaosOutraUnidade(array $arrDblIdProcedimento)
-  {
-    $arrDblIdProcedimento = array_values(array_unique(array_filter($arrDblIdProcedimento)));
-    if (empty($arrDblIdProcedimento)) {
-      return [];
-    }
-
-    $numIdTarefaEnvio = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS);
-    $arrNumIdTarefa = [
-      $numIdTarefaEnvio,
-      ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS),
-    ];
-
-    $numIdUnidadeAtual = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
-    $objAtividadeBD = new AtividadeBD(BancoSEI::getInstance());
-    $arrObjPrimeiraAtividadeDTO = [];
-    foreach (array_chunk($arrDblIdProcedimento, 500) as $arrDblIdProcedimentoLote) {
-      $objAtividadePesquisaDTO = new AtividadeDTO();
-      $objAtividadePesquisaDTO->setDblIdProtocolo($arrDblIdProcedimentoLote, InfraDTO::$OPER_IN);
-      $objAtividadePesquisaDTO->setNumIdTarefa($arrNumIdTarefa, InfraDTO::$OPER_IN);
-      $objAtividadePesquisaDTO->retDblIdProtocolo();
-      $objAtividadePesquisaDTO->retNumIdTarefa();
-      $objAtividadePesquisaDTO->retNumIdUnidade();
-      $objAtividadePesquisaDTO->setOrdDthAbertura(InfraDTO::$TIPO_ORDENACAO_ASC);
-      $objAtividadePesquisaDTO->setOrdNumIdAtividade(InfraDTO::$TIPO_ORDENACAO_ASC);
-
-      foreach ($objAtividadeBD->listar($objAtividadePesquisaDTO) as $objAtividadeDTO) {
-        if (!isset($arrObjPrimeiraAtividadeDTO[$objAtividadeDTO->getDblIdProtocolo()])) {
-          $arrObjPrimeiraAtividadeDTO[$objAtividadeDTO->getDblIdProtocolo()] = $objAtividadeDTO;
-        }
-      }
-    }
-
-    $arrResultado = [];
-    foreach ($arrObjPrimeiraAtividadeDTO as $dblIdProcedimento => $objAtividadeDTO) {
-      if ($objAtividadeDTO->getNumIdTarefa() != $numIdTarefaEnvio) {
-        continue;
-      }
-
-      if ($objAtividadeDTO->getNumIdUnidade() != $numIdUnidadeAtual) {
-        $arrResultado[] = $dblIdProcedimento;
-      }
     }
 
     return $arrResultado;
@@ -1108,19 +1044,29 @@ class PENIntegracao extends SeiIntegracao
       $objAtividadeRN = new AtividadeRN();
       $objAtividadeDTO = $objAtividadeRN->consultarRN0033($objAtividadeDTO);
     
+      // Processo tramitado como aberto exibe o ícone de tramitação cíclica no lugar do de enviado/recebido,
+      // em qualquer unidade, como já acontece no Controle de Processos (#1247)
+      $bolMultiplosOrgaos = !empty($this->listarProcessosMultiplosOrgaos([$dblIdProcedimento]));
+
     if (!empty($objAtividadeDTO)) {
       switch ($objAtividadeDTO->getNumIdTarefa()) {
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_EXPEDIDO):
-            $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoEnviado($dblIdProcedimento);
+            $arrObjArvoreAcaoItemAPI[] = $bolMultiplosOrgaos
+              ? $this->getObjArvoreAcaoMultiplosOrgaos($dblIdProcedimento)
+              : $this->getObjArvoreAcaoEnviado($dblIdProcedimento);
             break;
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_DOCUMENTO_AVULSO_RECEBIDO):
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_RECEBIDO):
-            $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoRecebido($dblIdProcedimento);
+            $arrObjArvoreAcaoItemAPI[] = $bolMultiplosOrgaos
+              ? $this->getObjArvoreAcaoMultiplosOrgaos($dblIdProcedimento)
+              : $this->getObjArvoreAcaoRecebido($dblIdProcedimento);
             break;
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_TRAMITE_CANCELADO):
         case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_ABORTADO):
           if ($this->consultarProcessoRecebido($dblIdProcedimento)) {
-                $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoRecebido($dblIdProcedimento);
+                $arrObjArvoreAcaoItemAPI[] = $bolMultiplosOrgaos
+                  ? $this->getObjArvoreAcaoMultiplosOrgaos($dblIdProcedimento)
+                  : $this->getObjArvoreAcaoRecebido($dblIdProcedimento);
           }
             break;
         default:
@@ -1163,17 +1109,25 @@ class PENIntegracao extends SeiIntegracao
       $objProcedimentoDTO = $objProcedimentoRN->consultarRN0201($objProcedimentoDTO);
 
       if ($objAtividadeDTO !== null) {
+        // A sinalização da sincronização fica na unidade que realizou o envio aberto (#1339). O
+        // desbloqueio do processo abaixo continua valendo para qualquer unidade.
+        $bolSinalizarSincronizacao = !$this->envioMultiplosOrgaosDeOutraUnidade($dblIdProcedimento);
+
         switch ($objAtividadeDTO->getNumIdTarefa()) {
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS):
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MULTIPLOS_ORGAOS_CONCLUIR):
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_SINC_MANUAL_MULTIPLOS_ORGAOS):
-            $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoSincronizadoPendente($dblIdProcedimento, $objAtividadeDTO->getDthAbertura());
+            if ($bolSinalizarSincronizacao) {
+              $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoSincronizadoPendente($dblIdProcedimento, $objAtividadeDTO->getDthAbertura());
+            }
               break;
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS):
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_AUTO_ENVIO_MULTIPLOS_ORGAOS_CONCLUIR):
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PEDIDO_ENVIO_MULTIPLOS_ORGAOS):
             $dataAbertura = $objAtividadeDTO->getDthConclusao() !== null ? $objAtividadeDTO->getDthConclusao() : $objAtividadeDTO->getDthAbertura();
-            $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoSincronizadoFinalizado($dblIdProcedimento, $dataAbertura);
+            if ($bolSinalizarSincronizacao) {
+              $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoSincronizadoFinalizado($dblIdProcedimento, $dataAbertura);
+            }
               break;
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO):
           case ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_RECUSA):
@@ -1184,7 +1138,8 @@ class PENIntegracao extends SeiIntegracao
               ProcessoEletronicoRN::desbloquearProcesso($dblIdProcedimento);
               echo "<script>window.location.reload();</script>";
             }
-            if ($objAtividadeDTO->getNumIdTarefa() != ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO_ORIGEM)
+            if ($bolSinalizarSincronizacao
+              && $objAtividadeDTO->getNumIdTarefa() != ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO_ORIGEM)
               && $objAtividadeDTO->getNumIdTarefa() != ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_SINC_MULTIPLOS_ORGAOS_CANCELADO_NAO_ASSINADO)) {
               $arrObjArvoreAcaoItemAPI[] = $this->getObjArvoreAcaoSincronizacaoFalha($dblIdProcedimento, $objAtividadeDTO->getDthConclusao());
             }
@@ -1195,6 +1150,54 @@ class PENIntegracao extends SeiIntegracao
       }
 
       return $arrObjArvoreAcaoItemAPI;
+  }
+
+  /**
+   * Indica se o processo foi enviado como aberto (múltiplos órgãos) por OUTRA unidade do mesmo
+   * órgão - caso em que a unidade atual não participa do envio nem da sincronização (#1339).
+   *
+   * A unidade de envio é a da atividade PEN_ENVIO_MULTIPLOS_ORGAOS, registrada depois do trâmite
+   * concluir com sucesso (ExpedirProcedimentoRN::expedirProcedimentoControlado). Quando a primeira
+   * atividade de múltiplos órgãos é de recebimento, este é o órgão de destino e nada muda: lá a
+   * restrição é a da #1100.
+   *
+   * Consulta apenas o banco local. Usa a classe BD diretamente para não validar/auditar permissão
+   * a cada carga da árvore.
+   *
+   * @param int $dblIdProcedimento
+   * @return bool
+   */
+  private function envioMultiplosOrgaosDeOutraUnidade($dblIdProcedimento)
+  {
+    $numIdTarefaEnvio = ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS);
+
+    $objAtividadePesquisaDTO = new AtividadeDTO();
+    $objAtividadePesquisaDTO->setDblIdProtocolo($dblIdProcedimento);
+    $objAtividadePesquisaDTO->setNumIdTarefa(
+        [
+          $numIdTarefaEnvio,
+          ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS),
+        ],
+        InfraDTO::$OPER_IN
+    );
+    $objAtividadePesquisaDTO->setOrdDthAbertura(InfraDTO::$TIPO_ORDENACAO_ASC);
+    $objAtividadePesquisaDTO->setOrdNumIdAtividade(InfraDTO::$TIPO_ORDENACAO_ASC);
+    $objAtividadePesquisaDTO->setNumMaxRegistrosRetorno(1);
+    $objAtividadePesquisaDTO->retNumIdTarefa();
+    $objAtividadePesquisaDTO->retNumIdUnidade();
+
+    $objAtividadeBD = new AtividadeBD(BancoSEI::getInstance());
+    $arrObjAtividadeDTO = $objAtividadeBD->listar($objAtividadePesquisaDTO);
+    if (empty($arrObjAtividadeDTO)) {
+      return false;
+    }
+
+    $objPrimeiraAtividadeDTO = $arrObjAtividadeDTO[0];
+    if ($objPrimeiraAtividadeDTO->getNumIdTarefa() != $numIdTarefaEnvio) {
+      return false;
+    }
+
+    return $objPrimeiraAtividadeDTO->getNumIdUnidade() != SessaoSEI::getInstance()->getNumIdUnidadeAtual();
   }
 
   private function getObjArvoreAcaoRecebido($dblIdProcedimento)
@@ -1208,6 +1211,32 @@ class PENIntegracao extends SeiIntegracao
 
       $objArvoreAcaoItemAPI->setTarget(null);
       $objArvoreAcaoItemAPI->setHref('javascript:alert(\'Um trâmite para esse processo foi recebido\');');
+
+      $objArvoreAcaoItemAPI->setSinHabilitado('S');
+
+      return $objArvoreAcaoItemAPI;
+  }
+
+  /**
+   * Item da árvore com o ícone de tramitação cíclica, exibido no lugar do ícone de enviado/recebido
+   * quando o processo foi tramitado como aberto (compartilhado com múltiplos órgãos).
+   *
+   * @param int $dblIdProcedimento
+   * @return ArvoreAcaoItemAPI
+   */
+  private function getObjArvoreAcaoMultiplosOrgaos($dblIdProcedimento)
+    {
+      $strTitulo = 'Processo tramitado utilizando a funcionalidade de envio para múltiplos órgãos.';
+
+      $objArvoreAcaoItemAPI = new ArvoreAcaoItemAPI();
+      $objArvoreAcaoItemAPI->setTipo('MD_TRAMITE_PROCESSO');
+      $objArvoreAcaoItemAPI->setId('MD_TRAMITE_PROC_' . $dblIdProcedimento);
+      $objArvoreAcaoItemAPI->setIdPai($dblIdProcedimento);
+      $objArvoreAcaoItemAPI->setTitle($strTitulo);
+      $objArvoreAcaoItemAPI->setIcone($this->getDiretorioImagens() . '/icone-MULTIPLOS-ORGAOS-tramita.png');
+
+      $objArvoreAcaoItemAPI->setTarget(null);
+      $objArvoreAcaoItemAPI->setHref('javascript:alert(\'' . $strTitulo . '\');');
 
       $objArvoreAcaoItemAPI->setSinHabilitado('S');
 
