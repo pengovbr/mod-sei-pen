@@ -142,6 +142,27 @@ class ProcessoEletronicoRN extends InfraRN
     private $strBaseUri;
     private $arrheaders;
 
+  /**
+   * Cache, por requisição, do primeiro trâmite concluído de cada processo.
+   *
+   * Evita repetir as consultas ao Barramento feitas por consultarPrimeiroTramiteConcluido()
+   * quando a mesma página pergunta pela natureza do trâmite inicial e pela unidade de envio.
+   *
+   * Só guarda resultado encontrado: o primeiro trâmite concluído é o de menor IDT e não muda
+   * depois (trâmite concluído não volta atrás), enquanto a ausência de trâmite concluído é
+   * temporária - um trâmite em andamento conclui a qualquer momento, inclusive no meio da
+   * execução dos monitoramentos, que não terminam a cada requisição.
+   *
+   * @var array<string, array>
+   */
+  private static $arrCachePrimeiroTramiteConcluido = [];
+
+  /**
+   * Teto de processos no cache acima. Os monitoramentos não terminam a cada requisição e os
+   * metadados do trâmite são volumosos; sem teto o cache cresceria sem parar no worker.
+   */
+  private static $numMaxCachePrimeiroTramiteConcluido = 500;
+
   public function __construct() 
     {
       $objConfiguracaoModPEN = ConfiguracaoModPEN::getInstance();
@@ -1586,6 +1607,9 @@ class ProcessoEletronicoRN extends InfraRN
 
     if(empty($objTramiteDTO)) {
         $objTramiteDTO = $objTramiteBD->cadastrar($parObjTramiteDTO);
+
+        // O trâmite recém-registrado pode mudar qual é o primeiro trâmite concluído do processo
+        self::limparCachePrimeiroTramiteConcluido($idProcedimento);
     }
 
       $objProcessoEletronicoDTO->setArrObjTramiteDTO([$objTramiteDTO]);
@@ -3542,39 +3566,173 @@ class ProcessoEletronicoRN extends InfraRN
    */
   public function obterNaturezaTramiteInicial($numIdProcedimento)
   {
+    try {
+        $arrPrimeiroTramiteConcluido = $this->consultarPrimeiroTramiteConcluido($numIdProcedimento);
+      if (is_null($arrPrimeiroTramiteConcluido) || is_null($arrPrimeiroTramiteConcluido['metadados'])) {
+        return null;
+      }
+
+        return $this->verificarMultiplosOrgaosMetadados($arrPrimeiroTramiteConcluido['metadados']);
+    } catch (Exception $e) {
+        LogSEI::getInstance()->gravar("Erro ao identificar a natureza do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
+    }
+
+      return null;
+  }
+
+  /**
+   * Primeiro tramite do processo concluido com sucesso (recibo recebido pelo remetente), de envio ou de
+   * recebimento. Tramites cancelados, recusados ou nao concluidos sao pulados.
+   *
+   * O resultado encontrado fica memoizado por processo, porque a mesma pagina pergunta por ele mais de
+   * uma vez (natureza do tramite inicial e unidade de envio) e cada consulta vai ao Barramento.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return array|null ['tramite' => TramiteDTO, 'metadados' => object|null] do primeiro tramite concluido,
+   *                    ou null quando nenhum tramite do processo foi concluido com sucesso.
+   *
+   * @throws Exception Lanca uma excecao caso ocorra algum erro durante a consulta dos tramites.
+   */
+  protected function consultarPrimeiroTramiteConcluido($numIdProcedimento)
+  {
+      // sprintf no lugar de cast: id_procedimento é double e (string) o converte para notação
+      // científica a partir de 15 dígitos (precision=14), o que faria processos distintos
+      // compartilharem a mesma chave
+      $strChaveCache = sprintf('%.0F', $numIdProcedimento);
+
+    if (array_key_exists($strChaveCache, self::$arrCachePrimeiroTramiteConcluido)) {
+      return self::$arrCachePrimeiroTramiteConcluido[$strChaveCache];
+    }
+
+      $arrPrimeiroTramiteConcluido = $this->pesquisarPrimeiroTramiteConcluido($numIdProcedimento);
+
+    if (!is_null($arrPrimeiroTramiteConcluido)) {
+      if (count(self::$arrCachePrimeiroTramiteConcluido) >= self::$numMaxCachePrimeiroTramiteConcluido) {
+          self::$arrCachePrimeiroTramiteConcluido = [];
+      }
+
+        self::$arrCachePrimeiroTramiteConcluido[$strChaveCache] = $arrPrimeiroTramiteConcluido;
+    }
+
+      return $arrPrimeiroTramiteConcluido;
+  }
+
+  /**
+   * Descarta o cache do primeiro trâmite concluído, que deixa de valer quando um novo trâmite é
+   * registrado no processo.
+   *
+   * @param int|null $numIdProcedimento Processo a ser descartado; sem ele, descarta o cache inteiro.
+   *
+   * @return void
+   */
+  public static function limparCachePrimeiroTramiteConcluido($numIdProcedimento = null)
+  {
+    if (is_null($numIdProcedimento)) {
+        self::$arrCachePrimeiroTramiteConcluido = [];
+        return;
+    }
+
+      unset(self::$arrCachePrimeiroTramiteConcluido[sprintf('%.0F', $numIdProcedimento)]);
+  }
+
+  /**
+   * Consulta, sem passar pelo cache, o primeiro trâmite do processo concluído com sucesso.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return array|null ['tramite' => TramiteDTO, 'metadados' => object|null] do primeiro trâmite concluído,
+   *                    ou null quando nenhum trâmite do processo foi concluído com sucesso.
+   *
+   * @throws Exception Lança uma exceção caso ocorra algum erro durante a consulta dos trâmites.
+   */
+  private function pesquisarPrimeiroTramiteConcluido($numIdProcedimento)
+  {
       $objTramiteBD = new TramiteBD(BancoSEI::getInstance());
 
-    try {
-        $objTramitePesquisaDTO = new TramiteDTO();
-        $objTramitePesquisaDTO->retNumIdTramite();
-        $objTramitePesquisaDTO->setNumIdProcedimento($numIdProcedimento);
-        $objTramitePesquisaDTO->setStrStaTipoProtocolo(
-            [ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO, ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_DOCUMENTO_AVULSO],
-            InfraDTO::$OPER_IN
-        );
-        $objTramitePesquisaDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_ASC);
-        $arrObjTramiteDTO = $objTramiteBD->listar($objTramitePesquisaDTO);
+      $objTramitePesquisaDTO = new TramiteDTO();
+      $objTramitePesquisaDTO->retNumIdTramite();
+      $objTramitePesquisaDTO->retNumIdUnidade();
+      $objTramitePesquisaDTO->retStrStaTipoTramite();
+      $objTramitePesquisaDTO->setNumIdProcedimento($numIdProcedimento);
+      $objTramitePesquisaDTO->setStrStaTipoProtocolo(
+          [ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO, ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_DOCUMENTO_AVULSO],
+          InfraDTO::$OPER_IN
+      );
+      $objTramitePesquisaDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_ASC);
+      $arrObjTramiteDTO = $objTramiteBD->listar($objTramitePesquisaDTO);
 
-      foreach ($arrObjTramiteDTO as $objTramiteDTO) {
+    foreach ($arrObjTramiteDTO as $objTramiteDTO) {
         $arrObjTramiteSucesso = $this->consultarTramites(
             $objTramiteDTO->getNumIdTramite(),
             null, null, null, null, null,
             ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECIBO_RECEBIDO_REMETENTE,
             1
         );
-        if (empty($arrObjTramiteSucesso)) {
-          continue;
-        }
+      if (empty($arrObjTramiteSucesso)) {
+        continue;
+      }
 
         $arrObjTramites = $this->consultarTramites($objTramiteDTO->getNumIdTramite());
-        if (empty($arrObjTramites)) {
-            return null;
-        }
 
-        return $this->verificarMultiplosOrgaosMetadados($arrObjTramites[0]);
+        return [
+          'tramite' => $objTramiteDTO,
+          'metadados' => empty($arrObjTramites) ? null : $arrObjTramites[0],
+        ];
+    }
+
+      return null;
+  }
+
+  /**
+   * Unidade do SEI responsavel pelo envio do processo compartilhado com multiplos orgaos.
+   *
+   * O processo aberto e sincronizado fica restrito a duas unidades: a que realizou o envio, no orgao de
+   * origem, e a que o recebeu, no orgao de destino. A unidade de envio e a que registrou o primeiro tramite
+   * concluido com sucesso como aberto. No orgao de destino o primeiro tramite concluido e de recebimento,
+   * por isso ali este metodo nao identifica unidade de envio alguma.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return UnidadeDTO|null Unidade que realizou o envio, ou null quando o processo nao foi tramitado como
+   *                         aberto, quando este nao e o orgao de origem ou quando a unidade nao pode ser
+   *                         identificada.
+   */
+  public function obterUnidadeEnvioMultiplosOrgaos($numIdProcedimento)
+  {
+    try {
+        $arrPrimeiroTramiteConcluido = $this->consultarPrimeiroTramiteConcluido($numIdProcedimento);
+      if (is_null($arrPrimeiroTramiteConcluido) || is_null($arrPrimeiroTramiteConcluido['metadados'])) {
+        return null;
       }
+
+      if (!$this->verificarMultiplosOrgaosMetadados($arrPrimeiroTramiteConcluido['metadados'])) {
+        return null;
+      }
+
+        $objTramiteDTO = $arrPrimeiroTramiteConcluido['tramite'];
+
+        // So o orgao de origem registra o primeiro tramite como envio; no destino ele e de recebimento
+      if ($objTramiteDTO->getStrStaTipoTramite() != ProcessoEletronicoRN::$STA_TIPO_TRAMITE_ENVIO) {
+        return null;
+      }
+
+        $numIdUnidadeEnvio = $objTramiteDTO->getNumIdUnidade();
+      if (InfraString::isBolVazia($numIdUnidadeEnvio)) {
+        return null;
+      }
+
+        $objUnidadeDTO = new UnidadeDTO();
+        $objUnidadeDTO->setNumIdUnidade($numIdUnidadeEnvio);
+        $objUnidadeDTO->retNumIdUnidade();
+        $objUnidadeDTO->retStrSigla();
+        $objUnidadeDTO->retStrDescricao();
+
+        $objUnidadeRN = new UnidadeRN();
+
+        return $objUnidadeRN->consultarRN0125($objUnidadeDTO);
     } catch (Exception $e) {
-        LogSEI::getInstance()->gravar("Erro ao identificar a natureza do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
+        LogSEI::getInstance()->gravar("Erro ao identificar a unidade de envio do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
     }
 
       return null;
