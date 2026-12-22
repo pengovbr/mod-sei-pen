@@ -201,6 +201,7 @@ class ProcessarPendenciasRN extends InfraRN
             $objTramiteDTO->setNumIdTramite($novoIDT);
             $objTramiteDTO->setNumTicketEnvioComponentes($ticketComponentesDigitais);
             $objTramiteDTO = $objTramiteBD->cadastrar($objTramiteDTO);
+            ProcessoEletronicoRN::limparCachePrimeiroTramiteConcluido();
                 
             $objComponenteDigitalDTO = new ComponenteDigitalDTO();
             $objComponenteDigitalDTO->setStrNumeroRegistro($nre);

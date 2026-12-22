@@ -2988,6 +2988,53 @@ class ExpedirProcedimentoRN extends InfraRN
     }
   }
 
+  /**
+   * Valida se o processo compartilhado com multiplos orgaos esta sendo expedido pela unidade que o enviou.
+   *
+   * O envio aberto e sincronizado fica restrito a duas unidades: a que enviou, na origem, e a que recebeu,
+   * no destino. Na origem, portanto, as demais unidades em que o processo esteja aberto nao podem reenvia-lo,
+   * ainda que exista mapeamento de envio parcial para o destino escolhido.
+   *
+   * @param  InfraException $objInfraException Acumulador das validacoes da expedicao
+   * @param  int $dblIdProcedimento Processo a ser enviado
+   * @param  string|null $strProtocoloFormatado Protocolo do processo, apresentado na mensagem
+   * @param  string|null $strAtributoValidacao Atributo que agrupa a validacao na tela
+   * @return void
+   */
+  public function validarUnidadeEnvioMultiplosOrgaos(
+      InfraException $objInfraException,
+      $dblIdProcedimento,
+      $strProtocoloFormatado = null,
+      $strAtributoValidacao = null
+  )
+    {
+    if (InfraString::isBolVazia($dblIdProcedimento)) {
+      return;
+    }
+
+      $objUnidadeEnvioDTO = $this->objProcessoEletronicoRN->obterUnidadeEnvioMultiplosOrgaos($dblIdProcedimento);
+
+    if (is_null($objUnidadeEnvioDTO) ||
+        $objUnidadeEnvioDTO->getNumIdUnidade() == SessaoSEI::getInstance()->getNumIdUnidadeAtual()) {
+      return;
+    }
+
+      $strIdentificacaoProcesso = InfraString::isBolVazia($strProtocoloFormatado) ? $dblIdProcedimento : $strProtocoloFormatado;
+
+      $strMensagem = 'O processo <b>'
+          .$strIdentificacaoProcesso
+          .'</b>, compartilhado com múltiplos órgãos, não pode ser enviado a partir desta unidade. '
+          .'Para prosseguir com o envio é necessário acessar o processo por meio da unidade <b>'
+          .$objUnidadeEnvioDTO->getStrSigla()
+          .'</b>.';
+
+    if (InfraString::isBolVazia($strAtributoValidacao)) {
+        $objInfraException->adicionarValidacao($strMensagem);
+    } else {
+        $objInfraException->adicionarValidacao($strMensagem, $strAtributoValidacao);
+    }
+  }
+
     /**
      * Verifica se origem e destino são tramitados pelo mesmo SPE (mesmo certificado digital).
      *

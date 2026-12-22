@@ -20,6 +20,8 @@ try {
     $bolErrosValidacao = false;
     $executarExpedicao = false;
     $bloquearEnvioSemMapeamentoParcial = false;
+    $bloquearEnvioUnidadeNaoRemetente = false;
+    $bloquearEnvio = false;
     $strMensagemBloqueioEnvio = null;
     $arrComandos = [];
     $objExpedirProcedimentosRN = new ExpedirProcedimentoRN();
@@ -271,6 +273,21 @@ try {
           $strMensagemBloqueioEnvio = 'O processo <strong>'.PaginaSEI::tratarHTML($strProtocoloProcedimentoFormatado).'</strong>, compartilhado com múltiplos órgãos, não pode ser devolvido para a unidade de origem <strong>'.PaginaSEI::tratarHTML($nomeUnidadeDestinatarioMultiplosOrgaos).'</strong>: é necessário que o Mapeamento de Envio Parcial esteja ativo, para a referida unidade, no seu órgão.';
       }
 
+      // O envio aberto e sincronizado fica restrito a duas unidades: a que enviou, na origem, e a que
+      // recebeu, no destino. Na origem, portanto, somente a unidade que realizou o envio pode reenviar o
+      // processo, ainda que ele esteja aberto em outras unidades com mapeamento de envio parcial.
+      if (!$bloquearEnvioSemMapeamentoParcial) {
+          $objUnidadeEnvioMultiplosOrgaos = $objProcessoEletronicoRN->obterUnidadeEnvioMultiplosOrgaos($numIdProcedimento);
+
+        if (!is_null($objUnidadeEnvioMultiplosOrgaos) &&
+            $objUnidadeEnvioMultiplosOrgaos->getNumIdUnidade() != $objSessaoSEI->getNumIdUnidadeAtual()) {
+            $bloquearEnvioUnidadeNaoRemetente = true;
+            $strMensagemBloqueioEnvio = 'O processo <strong>'.PaginaSEI::tratarHTML($strProtocoloProcedimentoFormatado).'</strong>, compartilhado com múltiplos órgãos, não pode ser enviado a partir desta unidade. Para prosseguir com o envio é necessário acessar o processo por meio da unidade <strong>'.PaginaSEI::tratarHTML($objUnidadeEnvioMultiplosOrgaos->getStrSigla()).'</strong>.';
+        }
+      }
+
+      $bloquearEnvio = $bloquearEnvioSemMapeamentoParcial || $bloquearEnvioUnidadeNaoRemetente;
+
       $arrTiProcessoEletronico = [
         ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS),
         ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_RECEBIMENTO_MULTIPLOS_ORGAOS),
@@ -317,7 +334,7 @@ try {
       }
 
       if(isset($_POST['sbmExpedir'])) {
-        if ($bloquearEnvioSemMapeamentoParcial) {
+        if ($bloquearEnvio) {
           throw new InfraException(strip_tags($strMensagemBloqueioEnvio));
         }
 
@@ -450,7 +467,7 @@ try {
           $objPaginaSEI->finalizarBarraProgresso(null, false);
       }
 
-      if (!$bloquearEnvioSemMapeamentoParcial) {
+      if (!$bloquearEnvio) {
         array_unshift($arrComandos, '<button type="button" accesskey="E" onclick="enviarForm(event)" value="Enviar" class="infraButton" style="width:8%;"><span class="infraTeclaAtalho">E</span>nviar</button>');
       }
 
@@ -836,7 +853,7 @@ $objPaginaSEI->montarBarraComandosSuperior($arrComandos);
     </div>
     <?php } ?>
 
-    <?php if ($bloquearEnvioSemMapeamentoParcial) { ?>
+    <?php if ($bloquearEnvio) { ?>
     <div class="infraAreaAviso" style="background-color: #f8d7da; border: 1px solid #f5c2c7; padding: 10px; margin-bottom: 15px; border-radius: 4px;">
         <img style="vertical-align: middle; margin-right: 8px; width: 25px;" src="<?php echo PENIntegracao::getDiretorioImagens() . '/icone-recusa.svg'; ?>" alt="Erro" class="infraImg" />
         <span style="color: #842029; font-weight: bold;">
@@ -907,6 +924,20 @@ $objPaginaSEI->montarBarraComandosSuperior($arrComandos);
         $('#imgPesquisaAvancada').css('display', 'none');
 
     }
+<?php if ($bloquearEnvio) { ?>
+
+    // Envio bloqueado: os campos ficam somente para leitura, como no destino quando a unidade
+    // destinatária já está definida. O botão Enviar não é montado e o POST também é barrado no
+    // servidor; desabilitar os campos só evita que a tela pareça editável.
+    $('#selRepositorioEstruturas').prop('disabled', true).addClass('infraReadOnly');
+    $('#txtUnidade').prop('disabled', true).addClass('infraReadOnly');
+    $('#btnIdUnidade').prop('disabled', true).css('display', 'none');
+    $('#imgPesquisaAvancada').css('display', 'none');
+    $('#txtProcedimentoApensado, #selProcedimentosApensados').prop('disabled', true).addClass('infraReadOnly');
+    $('#imgLupaProcedimentosApensados, #imgExcluirProcedimentosApensados').css('display', 'none');
+    $('#chkSinUrgente').prop('disabled', true).addClass('infraReadOnly');
+    $('#selMotivosUrgencia').prop('disabled', true).addClass('infraReadOnly');
+<?php } ?>
   });
 </script>
 <?php
