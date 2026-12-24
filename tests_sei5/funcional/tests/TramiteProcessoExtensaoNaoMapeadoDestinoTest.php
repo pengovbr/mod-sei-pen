@@ -16,6 +16,12 @@ class TramiteProcessoExtensaoNaoMapeadoDestinoTest extends FixtureCenarioBaseTes
   public static $documentoTeste;
   public static $protocoloTeste;
 
+  /** Maior id_infra_log do órgão de destino antes do trâmite, para ler só os registros deste cenário. */
+  public static $numIdLogInicialDestino = 0;
+
+  /** IDT do trâmite recusado, usado para localizar os registros de log do próprio cenário. */
+  public static $numIdTramite = 0;
+
     /**
      * Teste de trâmite externo de processo contendo extensão não mapeada no destino
      *
@@ -34,8 +40,11 @@ class TramiteProcessoExtensaoNaoMapeadoDestinoTest extends FixtureCenarioBaseTes
       self::$processoTeste = $this->gerarDadosProcessoTeste(self::$remetente);
       self::$documentoTeste = $this->gerarDadosDocumentoExternoTeste(self::$remetente, 'arquivo_extensao_nao_permitida.docx');
 
+      self::$numIdLogInicialDestino = $this->obterUltimoIdLog(CONTEXTO_ORGAO_B);
+
       $this->realizarTramiteExternoSemValidacaoNoRemetenteFixture(self::$processoTeste, self::$documentoTeste, self::$remetente, self::$destinatario);
       self::$protocoloTeste = self::$processoTeste["PROTOCOLO"];
+      self::$numIdTramite = $this->obterIdTramiteProtocolo(CONTEXTO_ORGAO_A, self::$protocoloTeste);
   }
 
 
@@ -99,5 +108,87 @@ class TramiteProcessoExtensaoNaoMapeadoDestinoTest extends FixtureCenarioBaseTes
   public function test_verificar_destino_processo_contendo_documento_gerado()
     {
       $this->realizarValidacaoNAORecebimentoProcessoNoDestinatario(self::$destinatario, self::$processoTeste);
+  }
+
+
+    /**
+     * A recusa por formato não permitido deve gerar um único registro no log do órgão de destino
+     *
+     * Issue #1265: validarExtensaoComponentesDigitais já recusa o trâmite no Tramita GOV.BR antes de
+     * lançar a exceção, mas a recusa genérica de ProcessarPendenciasRN::receberProcedimento repetia a
+     * chamada. O Barramento respondia com o erro 0037 ("não está em uma situação que permite recusa") e
+     * um segundo registro, "Falha na recusa de trâmite de processo", era gravado no log do órgão.
+     *
+     * #[Group('verificacao_recebimento')]
+     * #[Large]
+     *
+     * #[Depends('test_verificar_destino_processo_contendo_documento_gerado')]
+     *
+     * @return void
+     */
+  public function test_verificar_registro_unico_de_recusa_no_log_do_destino()
+    {
+      $this->assertGreaterThan(0, self::$numIdTramite, 'Não foi possível identificar o IDT do trâmite recusado');
+
+      $objBancoDestino = new DatabaseUtils(CONTEXTO_ORGAO_B);
+
+      // Nenhuma falha de recusa deve ser registrada para o trâmite deste cenário
+      $arrFalhasRecusa = $objBancoDestino->query(
+          "select texto_log from infra_log where id_infra_log > ? and texto_log like ? and texto_log like ?",
+          array(self::$numIdLogInicialDestino, '%Falha na recusa%', '%' . self::$numIdTramite . '%')
+      );
+
+      $this->assertCount(
+          0,
+          $arrFalhasRecusa,
+          'Recusa duplicada do trâmite ' . self::$numIdTramite . ' gerou falha indevida no log do destino: '
+          . substr((string) (isset($arrFalhasRecusa[0]['TEXTO_LOG']) ? $arrFalhasRecusa[0]['TEXTO_LOG'] : ''), 0, 500)
+      );
+
+      // E o motivo da recusa deve aparecer uma única vez, e não duplicado
+      $arrRegistrosRecusa = $objBancoDestino->query(
+          "select texto_log from infra_log where id_infra_log > ? and texto_log like ?",
+          array(self::$numIdLogInicialDestino, '%O formato docx%')
+      );
+
+      $this->assertCount(
+          1,
+          $arrRegistrosRecusa,
+          'Esperado um único registro de recusa por formato no log do destino, encontrados ' . count($arrRegistrosRecusa)
+      );
+  }
+
+
+    /**
+     * Maior id_infra_log atual do órgão informado
+     *
+     * @param  string $strContexto
+     * @return int
+     */
+  private function obterUltimoIdLog($strContexto)
+    {
+      $objBanco = new DatabaseUtils($strContexto);
+      $arrResultado = $objBanco->query('select max(id_infra_log) as maximo from infra_log', array());
+
+      return empty($arrResultado) ? 0 : (int) $arrResultado[0]['MAXIMO'];
+  }
+
+
+    /**
+     * Último IDT registrado para o protocolo informado no órgão de origem
+     *
+     * @param  string $strContexto
+     * @param  string $strProtocolo
+     * @return int
+     */
+  private function obterIdTramiteProtocolo($strContexto, $strProtocolo)
+    {
+      $objBanco = new DatabaseUtils($strContexto);
+      $arrResultado = $objBanco->query(
+          'select max(id_tramite) as id_tramite from md_pen_componente_digital where protocolo = ?',
+          array($strProtocolo)
+      );
+
+      return empty($arrResultado) ? 0 : (int) $arrResultado[0]['ID_TRAMITE'];
   }
 }
