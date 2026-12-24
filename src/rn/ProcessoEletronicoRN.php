@@ -80,6 +80,12 @@ class ProcessoEletronicoRN extends InfraRN
   public static $STA_SITUACAO_TRAMITE_CIENCIA_RECUSA = 9;                     // Remetente ciente da recusa do trâmite
   public static $STA_SITUACAO_TRAMITE_CANCELADO_AUTOMATICAMENTE = 10;
 
+  // Erro do Tramita GOV.BR para novo envio de NRE que ainda possui tramite em andamento
+  public static $COD_ERRO_TRAMITE_EM_ANDAMENTO = '0044';
+  // Erro do Tramita GOV.BR para hash de componente digital divergente, tambem devolvido quando o envio anterior
+  // do processo ainda nao foi concluido
+  public static $COD_ERRO_HASH_COMPONENTE_NAO_CONFERE = '0047';
+
     /* TIPO DE TRÂMITE EXTERNO DE PROCESSO */
   public static $STA_TIPO_TRAMITE_ENVIO = 'E'; // Trâmite de ENVIO de processo externo
   public static $STA_TIPO_TRAMITE_RECEBIMENTO = 'R'; // Trâmite de RECEBIMENTO de processo externo
@@ -135,6 +141,27 @@ class ProcessoEletronicoRN extends InfraRN
     private $strClientGuzzle;
     private $strBaseUri;
     private $arrheaders;
+
+  /**
+   * Cache, por requisição, do primeiro trâmite concluído de cada processo.
+   *
+   * Evita repetir as consultas ao Barramento feitas por consultarPrimeiroTramiteConcluido()
+   * quando a mesma página pergunta pela natureza do trâmite inicial e pela unidade de envio.
+   *
+   * Só guarda resultado encontrado: o primeiro trâmite concluído é o de menor IDT e não muda
+   * depois (trâmite concluído não volta atrás), enquanto a ausência de trâmite concluído é
+   * temporária - um trâmite em andamento conclui a qualquer momento, inclusive no meio da
+   * execução dos monitoramentos, que não terminam a cada requisição.
+   *
+   * @var array<string, array>
+   */
+  private static $arrCachePrimeiroTramiteConcluido = [];
+
+  /**
+   * Teto de processos no cache acima. Os monitoramentos não terminam a cada requisição e os
+   * metadados do trâmite são volumosos; sem teto o cache cresceria sem parar no worker.
+   */
+  private static $numMaxCachePrimeiroTramiteConcluido = 500;
 
   public function __construct() 
     {
@@ -863,6 +890,18 @@ class ProcessoEletronicoRN extends InfraRN
       }
         $mensagem = mb_convert_encoding($mensagem, 'ISO-8859-1', 'UTF-8');
 
+        $strCodigoErro = isset($erroRequest->codigoErro) ? (string) $erroRequest->codigoErro : null;
+        $strProtocolo = $parametros['novoTramiteDeProcesso']['processo']['protocolo'] ?? '';
+        $bolMultiplosOrgaos = $this->isCabecalhoEnvioMultiplosOrgaos($parametros['novoTramiteDeProcesso']['cabecalho'] ?? []);
+      if ($this->isFalhaEnvioPorTramiteEmAndamento($strCodigoErro, $strProtocolo, $parametros['dblIdProcedimento'] ?? null, $bolMultiplosOrgaos)) {
+          $strMensagemValidacao = sprintf(ProcessoEletronicoINT::TEE_EXPEDICAO_TRAMITE_EM_ANDAMENTO, $strProtocolo);
+          LogSEI::getInstance()->gravar($strMensagemValidacao . ' Detalhes: ' . $mensagem, InfraLog::$ERRO);
+
+          $objInfraException = new InfraException();
+          $objInfraException->adicionarValidacao($strMensagemValidacao);
+          $objInfraException->lancarValidacoes();
+      }
+
         $detalhes = InfraString::formatarJavaScript($this->tratarFalhaWebService($e));
         throw new InfraException($mensagem, $e, $detalhes);
 
@@ -897,6 +936,51 @@ class ProcessoEletronicoRN extends InfraRN
     }
 
       return $arrObjPendenciaDTO;
+  }
+
+  /**
+   * Identifica se a recusa do envio pelo Tramita GOV.BR decorre de tramite anterior ainda em andamento
+   *
+   * @param  string|null $parStrCodigoErro Codigo de erro devolvido pelo Tramita GOV.BR
+   * @param  string $parStrProtocolo Numero do processo enviado
+   * @param  int|null $parDblIdProcedimento Identificador do processo, usado para obter os NREs ja utilizados
+   * @param  bool $parBolMultiplosOrgaos Indica envio de processo aberto/sincronizado (multiplosOrgaos)
+   * @return bool
+   */
+  protected function isFalhaEnvioPorTramiteEmAndamento($parStrCodigoErro, $parStrProtocolo, $parDblIdProcedimento = null, $parBolMultiplosOrgaos = false)
+    {
+    if ($parStrCodigoErro == self::$COD_ERRO_TRAMITE_EM_ANDAMENTO) {
+        return (bool) $parBolMultiplosOrgaos;
+    }
+
+    if ($parStrCodigoErro != self::$COD_ERRO_HASH_COMPONENTE_NAO_CONFERE) {
+        return false;
+    }
+
+    try {
+        $arrNumeroRegistro = !empty($parDblIdProcedimento) ? $this->listarNumerosRegistroProcedimento($parDblIdProcedimento) : [];
+        return !is_null($this->consultarTramiteEmAndamento($parStrProtocolo, $arrNumeroRegistro));
+    } catch (\Exception $e) {
+        return false;
+    }
+  }
+
+  /**
+   * Identifica se o cabecalho do envio e de processo aberto/sincronizado (propriedade adicional multiplosOrgaos=true)
+   *
+   * @param  array $parArrCabecalho Cabecalho do novo tramite montado por construirCabecalho
+   * @return bool
+   */
+  protected function isCabecalhoEnvioMultiplosOrgaos($parArrCabecalho)
+    {
+    foreach ((array) ($parArrCabecalho['propriedadesAdicionais'] ?? []) as $propriedade) {
+        $propriedade = (array) $propriedade;
+      if (($propriedade['chave'] ?? null) === 'multiplosOrgaos' && (string) ($propriedade['valor'] ?? '') === 'true') {
+          return true;
+      }
+    }
+
+      return false;
   }
 
   private function tratarFalhaWebService(Exception $fault)
@@ -1523,6 +1607,9 @@ class ProcessoEletronicoRN extends InfraRN
 
     if(empty($objTramiteDTO)) {
         $objTramiteDTO = $objTramiteBD->cadastrar($parObjTramiteDTO);
+
+        // O trâmite recém-registrado pode mudar qual é o primeiro trâmite concluído do processo
+        self::limparCachePrimeiroTramiteConcluido($idProcedimento);
     }
 
       $objProcessoEletronicoDTO->setArrObjTramiteDTO([$objTramiteDTO]);
@@ -1967,6 +2054,270 @@ class ProcessoEletronicoRN extends InfraRN
         $detalhes = InfraString::formatarJavaScript($this->tratarFalhaWebService($e));
         throw new InfraException($mensagem, $e, $detalhes);
     }
+  }
+
+  /**
+   * Situações do Tramita GOV.BR que indicam trâmite de processo ainda em andamento, ou seja,
+   * cuja sincronização entre remetente e destinatário ainda não foi concluída
+   *
+   * A situação 1 (Iniciado) representa um envio interrompido antes da transferência dos componentes
+   * digitais. O envio interrompido para a unidade de destino é cancelado pelo próprio módulo antes
+   * do novo envio (ExpedirProcedimentoRN::cancelarTramitesInterrompidos) e, por isso, é desconsiderado
+   * em consultarTramiteEmAndamento() quando o destino é informado.
+   *
+   * @return array Códigos de situação de trâmite ainda não concluído
+   */
+  public static function listarSituacoesTramiteEmAndamento()
+    {
+      // Situacoes 0 e 1: tramite criado no Tramita GOV.BR (NRE ja gerado) cujo envio dos componentes digitais
+      // nao foi concluido. Um novo envio nesse estado gera outro NRE para o mesmo processo e destino.
+      // Excecao: o envio interrompido (situacao 1) para a unidade de destino, que o proprio envio cancela.
+      return [
+        self::$STA_SITUACAO_TRAMITE_NAO_INICIADO,
+        self::$STA_SITUACAO_TRAMITE_INICIADO,
+        self::$STA_SITUACAO_TRAMITE_COMPONENTES_ENVIADOS_REMETENTE,
+        self::$STA_SITUACAO_TRAMITE_METADADOS_RECEBIDO_DESTINATARIO,
+        self::$STA_SITUACAO_TRAMITE_COMPONENTES_RECEBIDOS_DESTINATARIO,
+        self::$STA_SITUACAO_TRAMITE_RECIBO_ENVIADO_DESTINATARIO,
+      ];
+  }
+
+  /**
+   * Recupera o último trâmite do processo cuja sincronização ainda não foi concluída no Tramita GOV.BR
+   *
+   * Um novo envio realizado antes da conclusão do trâmite anterior é rejeitado pelo Tramita GOV.BR com
+   * mensagens que não representam a causa real do impedimento, como a inconsistência de hash de
+   * componentes digitais (erro 0047), levando o usuário a interpretar o comportamento como um erro
+   * nos documentos do processo.
+   *
+   * @param  string $parStrProtocoloFormatado Número do processo a ser consultado
+   * @param  array  $parArrNumeroRegistro NREs ja utilizados pelo processo, tambem consultados no Tramita GOV.BR
+   * @param  int|null $parNumIdUnidadeDestino Unidade de destino do novo envio. Quando informada, so conta o tramite
+   *                                          que envolve essa unidade, como destinataria ou remetente (devolucao)
+   * @param  int|null $parNumIdRepositorioDestino Repositorio de estruturas da unidade de destino. Com o destino informado,
+   *                                            o envio interrompido (situacao 1) para ele nao conta: o envio o cancela
+   *                                            (ExpedirProcedimentoRN::cancelarTramitesInterrompidos)
+   * @param  array    $parArrNumIdEstruturaLocal Estruturas mapeadas para unidades deste SEI. Quando informadas, o tramite
+   *                                             em situacao 5 remetido por uma delas nao conta: o destinatario ja recebeu
+   *                                             tudo e so falta este proprio orgao processar o recibo
+   * @param  int|null $parNumIdRepositorioLocal Repositorio de estruturas deste SEI (nao comparado se vazio)
+   * @return object|null Dados do trâmite em andamento ou null caso a sincronização anterior esteja concluída
+   */
+  public function consultarTramiteEmAndamento($parStrProtocoloFormatado, $parArrNumeroRegistro = [], $parNumIdUnidadeDestino = null, $parNumIdRepositorioDestino = null, $parArrNumIdEstruturaLocal = [], $parNumIdRepositorioLocal = null)
+    {
+    if(InfraString::isBolVazia($parStrProtocoloFormatado)) {
+      return null;
+    }
+
+      // O Tramita GOV.BR bloqueia o novo envio pelo NRE (erro 0044) e nao pelo numero do processo. Os tramites
+      // de sincronizacao, alem disso, nem sempre retornam na busca pelo protocolo. Por isso a consulta tambem e
+      // feita por cada NRE ja utilizado pelo processo.
+      // A busca e filtrada por situacao para que o tramite em andamento nao fique fora da pagina retornada pelo
+      // Tramita GOV.BR em processos com muitos tramites (sincronizacoes sucessivas acumulam tramites no mesmo NRE).
+      $arrNumeroRegistro = array_values(array_unique(array_filter(array_map('strval', (array) $parArrNumeroRegistro), function ($strNumeroRegistro) {
+          return !InfraString::isBolVazia($strNumeroRegistro);
+      })));
+
+    try {
+        $arrObjTramite = [];
+      foreach (self::listarSituacoesTramiteEmAndamento() as $numSituacao) {
+          $arrObjTramite = array_merge($arrObjTramite, $this->consultarTramitesTodos(null, null, null, null, $parStrProtocoloFormatado, null, $numSituacao));
+
+        foreach ($arrNumeroRegistro as $strNumeroRegistro) {
+            $arrObjTramite = array_merge($arrObjTramite, $this->consultarTramitesTodos(null, $strNumeroRegistro, null, null, null, null, $numSituacao));
+        }
+      }
+    } catch (\Exception $e) {
+        //A indisponibilidade da consulta não pode impedir o envio, que possui seu próprio tratamento de falhas
+        $strMensagem = sprintf(
+            'Falha na consulta de trâmites em andamento do processo %s. Detalhes: %s',
+            $parStrProtocoloFormatado,
+            $e->getMessage()
+        );
+        LogSEI::getInstance()->gravar($strMensagem, InfraLog::$ERRO);
+        return null;
+    }
+
+      $objUltimoTramite = null;
+      $arrSituacoesEmAndamento = self::listarSituacoesTramiteEmAndamento();
+    foreach ($arrObjTramite as $objTramite) {
+      if(!isset($objTramite->IDT) || !isset($objTramite->situacaoAtual)) {
+        continue;
+      }
+
+      if(!in_array(intval($objTramite->situacaoAtual), $arrSituacoesEmAndamento, true)) {
+        continue;
+      }
+
+      // Tramite com outro orgao/unidade (processo enviado a varios destinos, cada um com o seu NRE) nao impede
+      // o envio para esta unidade
+      if(!InfraString::isBolVazia($parNumIdUnidadeDestino)
+          && !$this->isTramiteEnvolvendoUnidade($objTramite, $parNumIdUnidadeDestino, $parNumIdRepositorioDestino)) {
+        continue;
+      }
+
+      // Tramite remetido por este orgao com o recibo de conclusao ja enviado pelo destinatario (situacao 5) nao impede
+      // o novo envio: o destinatario ja recebeu todos os componentes e falta apenas o processamento local do recibo
+      // pelo agendamento (ReceberReciboTramiteRN). Esse estado nao bloqueia o novo envio no Tramita GOV.BR.
+      if(intval($objTramite->situacaoAtual) == self::$STA_SITUACAO_TRAMITE_RECIBO_ENVIADO_DESTINATARIO
+          && $this->isTramiteRemetidoPorEstruturas($objTramite, $parArrNumIdEstruturaLocal, $parNumIdRepositorioLocal)) {
+        continue;
+      }
+
+      // Envio interrompido (situacao 1) para a unidade de destino nao impede o novo envio: o envio o cancela
+      if(intval($objTramite->situacaoAtual) == self::$STA_SITUACAO_TRAMITE_INICIADO
+          && !InfraString::isBolVazia($parNumIdUnidadeDestino)
+          && $this->isTramiteParaUnidade($objTramite, $parNumIdUnidadeDestino, $parNumIdRepositorioDestino)) {
+        continue;
+      }
+
+      if(is_null($objUltimoTramite) || intval($objTramite->IDT) > intval($objUltimoTramite->IDT)) {
+          $objUltimoTramite = $objTramite;
+      }
+    }
+
+      return $objUltimoTramite;
+  }
+
+  /**
+   * Indica se o remetente do tramite e uma das estruturas informadas (e, se informado, do repositorio de estruturas)
+   *
+   * @param  object   $parObjTramite Tramite retornado pelo Tramita GOV.BR
+   * @param  array    $parArrNumIdEstrutura Numeros de identificacao das estruturas
+   * @param  int|null $parNumIdRepositorio Repositorio de estruturas (nao comparado se vazio)
+   * @return bool
+   */
+  protected function isTramiteRemetidoPorEstruturas($parObjTramite, $parArrNumIdEstrutura, $parNumIdRepositorio = null)
+    {
+      $objRemetente = $parObjTramite->remetente ?? null;
+    if (empty($parArrNumIdEstrutura) || !is_object($objRemetente) || !isset($objRemetente->numeroDeIdentificacaoDaEstrutura)) {
+        return false;
+    }
+
+      $arrNumIdEstrutura = array_map('strval', array_filter((array) $parArrNumIdEstrutura, function ($numIdEstrutura) {
+          return !InfraString::isBolVazia($numIdEstrutura);
+      }));
+
+      return in_array((string) $objRemetente->numeroDeIdentificacaoDaEstrutura, $arrNumIdEstrutura, true)
+        && (InfraString::isBolVazia($parNumIdRepositorio)
+            || (string) ($objRemetente->identificacaoDoRepositorioDeEstruturas ?? '') === (string) $parNumIdRepositorio);
+  }
+
+  /**
+   * Indica se a unidade participa do tramite, como destinataria ou como remetente
+   *
+   * O envio e a devolucao entre dois orgaos usam o mesmo NRE. Por isso, para o novo envio a uma unidade, conta
+   * tanto o tramite enviado a ela quanto o recebido dela (sincronizacao ainda nao concluida antes da devolucao).
+   *
+   * @param  object   $parObjTramite Tramite retornado pelo Tramita GOV.BR
+   * @param  int      $parNumIdUnidade Numero de identificacao da estrutura da unidade
+   * @param  int|null $parNumIdRepositorio Repositorio de estruturas da unidade (nao comparado se vazio)
+   * @return bool
+   */
+  protected function isTramiteEnvolvendoUnidade($parObjTramite, $parNumIdUnidade, $parNumIdRepositorio = null)
+    {
+    foreach (['destinatario', 'remetente'] as $strParticipante) {
+        $objParticipante = $parObjTramite->$strParticipante ?? null;
+      if (!is_object($objParticipante) || !isset($objParticipante->numeroDeIdentificacaoDaEstrutura)) {
+        continue;
+      }
+
+      if ((string) $objParticipante->numeroDeIdentificacaoDaEstrutura === (string) $parNumIdUnidade
+          && (InfraString::isBolVazia($parNumIdRepositorio)
+              || (string) ($objParticipante->identificacaoDoRepositorioDeEstruturas ?? '') === (string) $parNumIdRepositorio)) {
+        return true;
+      }
+    }
+
+      return false;
+  }
+
+  /**
+   * Indica se a unidade e a destinataria do tramite (e, se informado, o repositorio de estruturas)
+   *
+   * @param  object   $parObjTramite Tramite retornado pelo Tramita GOV.BR
+   * @param  int      $parNumIdUnidade Numero de identificacao da estrutura da unidade
+   * @param  int|null $parNumIdRepositorio Repositorio de estruturas da unidade (nao comparado se vazio)
+   * @return bool
+   */
+  protected function isTramiteParaUnidade($parObjTramite, $parNumIdUnidade, $parNumIdRepositorio = null)
+    {
+      $objDestinatario = $parObjTramite->destinatario ?? null;
+    if (!is_object($objDestinatario) || !isset($objDestinatario->numeroDeIdentificacaoDaEstrutura)) {
+        return false;
+    }
+
+      return (string) $objDestinatario->numeroDeIdentificacaoDaEstrutura === (string) $parNumIdUnidade
+        && (InfraString::isBolVazia($parNumIdRepositorio)
+            || (string) ($objDestinatario->identificacaoDoRepositorioDeEstruturas ?? '') === (string) $parNumIdRepositorio);
+  }
+
+  /**
+   * Envios interrompidos (situacao 1) do processo, de unidades de origem para uma unidade de destino
+   *
+   * Consulta pelo numero do processo e por cada NRE informado, pois os tramites nem sempre retornam na busca pelo
+   * protocolo.
+   *
+   * @param  string $parStrProtocoloFormatado Numero do processo
+   * @param  array  $parArrNumeroRegistro NREs do processo
+   * @param  array  $parArrNumIdUnidadeOrigem Estruturas aceitas como remetente (unidades do orgao)
+   * @param  int    $parNumIdRepositorioOrigem Repositorio de estruturas do remetente
+   * @param  int    $parNumIdUnidadeDestino Estrutura da unidade destinataria
+   * @param  int    $parNumIdRepositorioDestino Repositorio de estruturas da unidade destinataria
+   * @return array Tramites na situacao 1, sem repeticao
+   */
+  public function listarTramitesInterrompidos($parStrProtocoloFormatado, $parArrNumeroRegistro, $parArrNumIdUnidadeOrigem, $parNumIdRepositorioOrigem, $parNumIdUnidadeDestino, $parNumIdRepositorioDestino)
+    {
+      $arrObjTramite = $this->consultarTramitesTodos(null, null, null, null, $parStrProtocoloFormatado, null, self::$STA_SITUACAO_TRAMITE_INICIADO);
+    foreach (array_unique(array_filter(array_map('strval', (array) $parArrNumeroRegistro))) as $strNumeroRegistro) {
+        $arrObjTramite = array_merge($arrObjTramite, $this->consultarTramitesTodos(null, $strNumeroRegistro, null, null, null, null, self::$STA_SITUACAO_TRAMITE_INICIADO));
+    }
+
+      $arrNumIdUnidadeOrigem = array_map('strval', (array) $parArrNumIdUnidadeOrigem);
+      $arrObjInterrompido = [];
+    foreach ($arrObjTramite as $objTramite) {
+      if (!isset($objTramite->IDT) || intval($objTramite->situacaoAtual ?? -1) != self::$STA_SITUACAO_TRAMITE_INICIADO) {
+        continue;
+      }
+
+        $objRemetente = $objTramite->remetente ?? null;
+        $bolRemetente = is_object($objRemetente)
+          && in_array((string) ($objRemetente->numeroDeIdentificacaoDaEstrutura ?? ''), $arrNumIdUnidadeOrigem, true)
+          && (string) ($objRemetente->identificacaoDoRepositorioDeEstruturas ?? '') === (string) $parNumIdRepositorioOrigem;
+
+      if ($bolRemetente && $this->isTramiteParaUnidade($objTramite, $parNumIdUnidadeDestino, $parNumIdRepositorioDestino)) {
+          $arrObjInterrompido[(string) $objTramite->IDT] = $objTramite;
+      }
+    }
+
+      return array_values($arrObjInterrompido);
+  }
+
+  /**
+   * Tramite de maior IDT da lista (o mais recente), independente da ordem devolvida pelo Tramita GOV.BR
+   *
+   * @param  array $parArrObjTramite Tramites retornados pelo Tramita GOV.BR
+   * @return object|null
+   */
+  public static function obterTramiteMaisRecente($parArrObjTramite)
+    {
+      $objMaisRecente = null;
+    foreach ((array) $parArrObjTramite as $objTramite) {
+      if (isset($objTramite->IDT) && (is_null($objMaisRecente) || intval($objTramite->IDT) > intval($objMaisRecente->IDT))) {
+          $objMaisRecente = $objTramite;
+      }
+    }
+      return $objMaisRecente;
+  }
+
+  protected function listarNumerosRegistroProcedimentoConectado($parDblIdProcedimento)
+    {
+      $objProcessoEletronicoDTO = new ProcessoEletronicoDTO();
+      $objProcessoEletronicoDTO->setDblIdProcedimento($parDblIdProcedimento);
+      $objProcessoEletronicoDTO->retStrNumeroRegistro();
+
+      $objProcessoEletronicoBD = new ProcessoEletronicoBD($this->getObjInfraIBanco());
+      return InfraArray::converterArrInfraDTO($objProcessoEletronicoBD->listar($objProcessoEletronicoDTO), 'NumeroRegistro');
   }
 
   public function consultarTramitesProtocolo($parProtocoloFormatado)
@@ -3202,6 +3553,216 @@ class ProcessoEletronicoRN extends InfraRN
   }
 
   /**
+   * Natureza do processo, definida pelo primeiro tramite concluido com sucesso (recibo recebido pelo remetente),
+   * de envio ou de recebimento. Tramites cancelados, recusados ou nao concluidos sao pulados.
+   * true = aberto (multiplosOrgaos=true), false = fechado, null = nenhum tramite concluido ou metadados indisponiveis.
+   * Essa natureza nao muda depois do tramite inicial, independente do mapeamento de envio parcial.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return bool|null Retorna true se o processo for de múltiplos órgãos, false se fechado, ou null se não houver trâmite concluído ou metadados indisponíveis.
+   *
+   * @throws Exception Lança uma exceção caso ocorra algum erro durante a consulta dos trâmites.
+   */
+  public function obterNaturezaTramiteInicial($numIdProcedimento)
+  {
+    try {
+        $arrPrimeiroTramiteConcluido = $this->consultarPrimeiroTramiteConcluido($numIdProcedimento);
+      if (is_null($arrPrimeiroTramiteConcluido) || is_null($arrPrimeiroTramiteConcluido['metadados'])) {
+        return null;
+      }
+
+        return $this->verificarMultiplosOrgaosMetadados($arrPrimeiroTramiteConcluido['metadados']);
+    } catch (Exception $e) {
+        LogSEI::getInstance()->gravar("Erro ao identificar a natureza do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
+    }
+
+      return null;
+  }
+
+  /**
+   * Primeiro tramite do processo concluido com sucesso (recibo recebido pelo remetente), de envio ou de
+   * recebimento. Tramites cancelados, recusados ou nao concluidos sao pulados.
+   *
+   * O resultado encontrado fica memoizado por processo, porque a mesma pagina pergunta por ele mais de
+   * uma vez (natureza do tramite inicial e unidade de envio) e cada consulta vai ao Barramento.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return array|null ['tramite' => TramiteDTO, 'metadados' => object|null] do primeiro tramite concluido,
+   *                    ou null quando nenhum tramite do processo foi concluido com sucesso.
+   *
+   * @throws Exception Lanca uma excecao caso ocorra algum erro durante a consulta dos tramites.
+   */
+  protected function consultarPrimeiroTramiteConcluido($numIdProcedimento)
+  {
+      // sprintf no lugar de cast: id_procedimento é double e (string) o converte para notação
+      // científica a partir de 15 dígitos (precision=14), o que faria processos distintos
+      // compartilharem a mesma chave
+      $strChaveCache = sprintf('%.0F', $numIdProcedimento);
+
+    if (array_key_exists($strChaveCache, self::$arrCachePrimeiroTramiteConcluido)) {
+      return self::$arrCachePrimeiroTramiteConcluido[$strChaveCache];
+    }
+
+      $arrPrimeiroTramiteConcluido = $this->pesquisarPrimeiroTramiteConcluido($numIdProcedimento);
+
+    if (!is_null($arrPrimeiroTramiteConcluido)) {
+      if (count(self::$arrCachePrimeiroTramiteConcluido) >= self::$numMaxCachePrimeiroTramiteConcluido) {
+          self::$arrCachePrimeiroTramiteConcluido = [];
+      }
+
+        self::$arrCachePrimeiroTramiteConcluido[$strChaveCache] = $arrPrimeiroTramiteConcluido;
+    }
+
+      return $arrPrimeiroTramiteConcluido;
+  }
+
+  /**
+   * Descarta o cache do primeiro trâmite concluído, que deixa de valer quando um novo trâmite é
+   * registrado no processo.
+   *
+   * @param int|null $numIdProcedimento Processo a ser descartado; sem ele, descarta o cache inteiro.
+   *
+   * @return void
+   */
+  public static function limparCachePrimeiroTramiteConcluido($numIdProcedimento = null)
+  {
+    if (is_null($numIdProcedimento)) {
+        self::$arrCachePrimeiroTramiteConcluido = [];
+        return;
+    }
+
+      unset(self::$arrCachePrimeiroTramiteConcluido[sprintf('%.0F', $numIdProcedimento)]);
+  }
+
+  /**
+   * Consulta, sem passar pelo cache, o primeiro trâmite do processo concluído com sucesso.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return array|null ['tramite' => TramiteDTO, 'metadados' => object|null] do primeiro trâmite concluído,
+   *                    ou null quando nenhum trâmite do processo foi concluído com sucesso.
+   *
+   * @throws Exception Lança uma exceção caso ocorra algum erro durante a consulta dos trâmites.
+   */
+  private function pesquisarPrimeiroTramiteConcluido($numIdProcedimento)
+  {
+      $objTramiteBD = new TramiteBD(BancoSEI::getInstance());
+
+      $objTramitePesquisaDTO = new TramiteDTO();
+      $objTramitePesquisaDTO->retNumIdTramite();
+      $objTramitePesquisaDTO->retNumIdUnidade();
+      $objTramitePesquisaDTO->retStrStaTipoTramite();
+      $objTramitePesquisaDTO->setNumIdProcedimento($numIdProcedimento);
+      $objTramitePesquisaDTO->setStrStaTipoProtocolo(
+          [ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_PROCESSO, ProcessoEletronicoRN::$STA_TIPO_PROTOCOLO_DOCUMENTO_AVULSO],
+          InfraDTO::$OPER_IN
+      );
+      $objTramitePesquisaDTO->setOrdNumIdTramite(InfraDTO::$TIPO_ORDENACAO_ASC);
+      $arrObjTramiteDTO = $objTramiteBD->listar($objTramitePesquisaDTO);
+
+    foreach ($arrObjTramiteDTO as $objTramiteDTO) {
+        $arrObjTramiteSucesso = $this->consultarTramites(
+            $objTramiteDTO->getNumIdTramite(),
+            null, null, null, null, null,
+            ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECIBO_RECEBIDO_REMETENTE,
+            1
+        );
+      if (empty($arrObjTramiteSucesso)) {
+        continue;
+      }
+
+        $arrObjTramites = $this->consultarTramites($objTramiteDTO->getNumIdTramite());
+
+        return [
+          'tramite' => $objTramiteDTO,
+          'metadados' => empty($arrObjTramites) ? null : $arrObjTramites[0],
+        ];
+    }
+
+      return null;
+  }
+
+  /**
+   * Unidade do SEI responsavel pelo envio do processo compartilhado com multiplos orgaos.
+   *
+   * O processo aberto e sincronizado fica restrito a duas unidades: a que realizou o envio, no orgao de
+   * origem, e a que o recebeu, no orgao de destino. A unidade de envio e a que registrou o primeiro tramite
+   * concluido com sucesso como aberto. No orgao de destino o primeiro tramite concluido e de recebimento,
+   * por isso ali este metodo nao identifica unidade de envio alguma.
+   *
+   * @param int $numIdProcedimento O identificador do procedimento SEI.
+   *
+   * @return UnidadeDTO|null Unidade que realizou o envio, ou null quando o processo nao foi tramitado como
+   *                         aberto, quando este nao e o orgao de origem ou quando a unidade nao pode ser
+   *                         identificada.
+   */
+  public function obterUnidadeEnvioMultiplosOrgaos($numIdProcedimento)
+  {
+    try {
+        $arrPrimeiroTramiteConcluido = $this->consultarPrimeiroTramiteConcluido($numIdProcedimento);
+      if (is_null($arrPrimeiroTramiteConcluido) || is_null($arrPrimeiroTramiteConcluido['metadados'])) {
+        return null;
+      }
+
+      if (!$this->verificarMultiplosOrgaosMetadados($arrPrimeiroTramiteConcluido['metadados'])) {
+        return null;
+      }
+
+        $objTramiteDTO = $arrPrimeiroTramiteConcluido['tramite'];
+
+        // So o orgao de origem registra o primeiro tramite como envio; no destino ele e de recebimento
+      if ($objTramiteDTO->getStrStaTipoTramite() != ProcessoEletronicoRN::$STA_TIPO_TRAMITE_ENVIO) {
+        return null;
+      }
+
+        $numIdUnidadeEnvio = $objTramiteDTO->getNumIdUnidade();
+      if (InfraString::isBolVazia($numIdUnidadeEnvio)) {
+        return null;
+      }
+
+        $objUnidadeDTO = new UnidadeDTO();
+        $objUnidadeDTO->setNumIdUnidade($numIdUnidadeEnvio);
+        $objUnidadeDTO->retNumIdUnidade();
+        $objUnidadeDTO->retStrSigla();
+        $objUnidadeDTO->retStrDescricao();
+
+        $objUnidadeRN = new UnidadeRN();
+
+        return $objUnidadeRN->consultarRN0125($objUnidadeDTO);
+    } catch (Exception $e) {
+        LogSEI::getInstance()->gravar("Erro ao identificar a unidade de envio do processo $numIdProcedimento: " . $e->getMessage(), InfraLog::$ERRO);
+    }
+
+      return null;
+  }
+
+  /**
+   * Indica se os metadados do tramite possuem a propriedade adicional multiplosOrgaos=true.
+   *
+   * @param object $objMetadados Os metadados do trâmite.
+   * @return bool Retorna true se os metadados indicarem múltiplos órgãos, caso contrário false.
+   */
+  public function verificarMultiplosOrgaosMetadados($objMetadados)
+  {
+      $propriedadesAdicionais = (
+          isset($objMetadados->propriedadesAdicionais) &&
+          is_array($objMetadados->propriedadesAdicionais)
+      )
+          ? $objMetadados->propriedadesAdicionais
+          : [];
+
+    foreach ($propriedadesAdicionais as $valor) {
+      if ($valor->chave === 'multiplosOrgaos' && $valor->valor === 'true') {
+          return true;
+      }
+    }
+
+      return false;
+  }
+
+  /**
    * Valida se o processo é de múltiplos órgãos, verificando a existência da propriedade adicional 'multiplosOrgaos' nos metadados do processo
    * @param int $numIdProcedimento
    * @return bool
@@ -3471,9 +4032,15 @@ class ProcessoEletronicoRN extends InfraRN
     return false;
   }
 
-  public function cadastrarAtividadePedidoSincronizacao(ProcedimentoDTO $objProcedimentoDTO, string $tarefa)
+  public function cadastrarAtividadePedidoSincronizacao(ProcedimentoDTO $objProcedimentoDTO, string $tarefa, $numIdUnidade = null)
     {
     try {
+        // Unidade explicita evita gravar o andamento na unidade remanescente da sessao
+        // do worker (simularLogin de jobs anteriores de outros processos).
+      if (empty($numIdUnidade)) {
+        $numIdUnidade = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
+      }
+
         $idTarefa = ProcessoEletronicoRN::obterIdTarefaModulo($tarefa);
 
         $objTarefaDTO = new TarefaDTO();
@@ -3492,9 +4059,9 @@ class ProcessoEletronicoRN extends InfraRN
         $strDataHoraAtual = InfraData::getStrDataHoraAtual();
         $objAtividadeDTO = new AtividadeDTO();
         $objAtividadeDTO->setDblIdProtocolo($objProcedimentoDTO->getDblIdProcedimento());
-        $objAtividadeDTO->setNumIdUnidade(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+        $objAtividadeDTO->setNumIdUnidade($numIdUnidade);
         $objAtividadeDTO->setNumIdUsuario(SessaoSEI::getInstance()->getNumIdUsuario());
-        $objAtividadeDTO->setNumIdUnidadeOrigem(SessaoSEI::getInstance()->getNumIdUnidadeAtual());
+        $objAtividadeDTO->setNumIdUnidadeOrigem($numIdUnidade);
         $objAtividadeDTO->setNumIdUsuarioOrigem(SessaoSEI::getInstance()->getNumIdUsuario());
         $objAtividadeDTO->setNumIdUsuarioAtribuicao(SessaoSEI::getInstance()->getNumIdUsuario());
         $objAtividadeDTO->setNumIdTarefa($idTarefa);

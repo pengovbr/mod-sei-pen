@@ -58,10 +58,13 @@ class ProcessoExpedidoRN extends InfraRN
       $numOffset = $objProtocoloDTO->getNumPaginaAtual() * $objProtocoloDTO->getNumMaxRegistrosRetorno();
       $numIdUnidade = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
 
+      // Processos enviados no modo "Aberto e Sincronizado" (multiplos orgaos) sao desbloqueados apos o envio e
+      // permanecem abertos na unidade, por isso tambem sao listados quando estao no estado normal (#1276)
 
       $sql = "SELECT
                         p.id_protocolo,
                         p.protocolo_formatado,
+                        p.sta_estado,
                         a.id_unidade id_unidade,
                         atd.valor unidade_destino,
                         us.id_usuario id_usuario,
@@ -74,7 +77,17 @@ class ProcessoExpedidoRN extends InfraRN
                INNER JOIN md_pen_tramite ptra ON ptra.numero_registro = pe.numero_registro
                INNER JOIN usuario us ON ptra.id_usuario = us.id_usuario
                WHERE
-                    p.sta_estado = '" . $objProtocoloDTO->getStrStaEstado() . "'
+                    (
+                      p.sta_estado = '" . $objProtocoloDTO->getStrStaEstado() . "'
+                      OR (
+                        p.sta_estado = '" . ProtocoloRN::$TE_NORMAL . "'
+                        AND EXISTS (
+                          SELECT atm.id_atividade FROM atividade atm
+                          WHERE atm.id_protocolo = p.id_protocolo
+                          AND atm.id_tarefa = " . ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_ENVIO_MULTIPLOS_ORGAOS) . "
+                        )
+                      )
+                    )
                AND
                     a.id_tarefa = ". ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_TRAMITE_EXTERNO) ."
                AND
@@ -88,7 +101,7 @@ class ProcessoExpedidoRN extends InfraRN
                 AND at2.id_tarefa = ". ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_RECEBIDO) ."
                 AND at2.dth_abertura > a.dth_abertura )
                GROUP BY
-                p.id_protocolo, p.protocolo_formatado, a.id_unidade , atd.valor , us.id_usuario, us.nome, a.dth_abertura ORDER BY a.dth_abertura DESC ";
+                p.id_protocolo, p.protocolo_formatado, p.sta_estado, a.id_unidade , atd.valor , us.id_usuario, us.nome, a.dth_abertura ORDER BY a.dth_abertura DESC ";
       ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_TRAMITE_EXTERNO);
       ProcessoEletronicoRN::obterIdTarefaModulo(ProcessoEletronicoRN::$TI_PROCESSO_ELETRONICO_PROCESSO_RECEBIDO);
       $objProtocoloDTO->getStrStaEstado();
@@ -102,6 +115,7 @@ class ProcessoExpedidoRN extends InfraRN
         $objProcessoExpedidoDTO = new ProcessoExpedidoDTO();
         $objProcessoExpedidoDTO->setDblIdProtocolo($res['id_protocolo']);
         $objProcessoExpedidoDTO->setStrProtocoloFormatado($res['protocolo_formatado']);
+        $objProcessoExpedidoDTO->setStrStaEstado($res['sta_estado']);
         $objProcessoExpedidoDTO->setStrNomeUsuario($res['nome_usuario']);
         $objProcessoExpedidoDTO->setDthExpedido($data);
         $objProcessoExpedidoDTO->setStrDestino($res['unidade_destino']);

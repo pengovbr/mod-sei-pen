@@ -240,6 +240,7 @@ class ReceberProcedimentoRN extends InfraRN
     try {
       $this->validarHipoteseLegalPadrao($objProtocolo, $numIdTramite);
       $this->validarDadosDestinatario($parObjMetadadosProcedimento);
+      $this->validarTipoTramiteAlterado($parObjMetadadosProcedimento, $numIdTramite);
       $this->validarComponentesDigitais($objProtocolo, $numIdTramite);
       $this->validarExtensaoComponentesDigitais($numIdTramite, $objProtocolo);
       $this->verificarPermissoesDiretorios($numIdTramite);
@@ -247,6 +248,64 @@ class ReceberProcedimentoRN extends InfraRN
       throw new InfraException("Módulo do Tramita: Erro na validação dos metadados do protocolo do trâmite $numIdTramite. " . $e->getMessage(), $e);  
     }
 
+  }
+
+    /**
+     * Recusa o trâmite quando o tipo do processo (aberto ou fechado) é diferente do tipo de algum trâmite anterior
+     * do mesmo NRE. Processo tramitado fechado deve ser sempre tramitado fechado, e o mesmo vale para o aberto.
+     *
+     * @param  stdClass $parObjMetadadosProcedimento
+     * @param  int      $parNumIdTramite
+     * @return void
+     */
+  private function validarTipoTramiteAlterado($parObjMetadadosProcedimento, $parNumIdTramite)
+    {
+      $bolMantemAberto = $this->processoMantemAbertoNosMetadados($parObjMetadadosProcedimento);
+      $strNumeroRegistro = $parObjMetadadosProcedimento->metadados->NRE;
+
+      $arrObjTramitesAnteriores = $this->objProcessoEletronicoRN->consultarTramitesTodos(null, $strNumeroRegistro);
+    foreach ($arrObjTramitesAnteriores as $objTramiteAnterior) {
+        // Trâmites cancelados ou recusados nunca foram aceitos pelo destinatário, portanto não definem o tipo do processo
+      $arrSituacoesIgnoradas = [
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CANCELADO_AUTOMATICAMENTE,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_RECUSADO,
+          ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_CIENCIA_RECUSA,
+      ];
+      $numSituacaoAnterior = isset($objTramiteAnterior->situacaoAtual) ? intval($objTramiteAnterior->situacaoAtual) : null;
+      if ($objTramiteAnterior->IDT == $parNumIdTramite || in_array($numSituacaoAnterior, $arrSituacoesIgnoradas, true)) {
+          continue;
+      }
+
+        $objMetadadosAnterior = $this->objProcessoEletronicoRN->solicitarMetadados($objTramiteAnterior->IDT);
+      if ($this->processoMantemAbertoNosMetadados($objMetadadosAnterior) !== $bolMantemAberto) {
+          $objProtocolo = ProcessoEletronicoRN::obterProtocoloDosMetadados($parObjMetadadosProcedimento);
+          $strMensagem = 'O processo ' . $objProtocolo->protocolo . ' foi recusado pois não é permitido que o tipo da tramitação seja alterado de aberto para fechado ou vice-versa. OBS: A recusa é uma das três formas de conclusão de trâmite. Portanto, não é um erro.';
+          $this->objProcessoEletronicoRN->recusarTramite($parNumIdTramite, $strMensagem, ProcessoEletronicoRN::MTV_RCSR_TRAM_CD_OUTROU);
+          throw new InfraException(sprintf('Tipo do trâmite %s difere do trâmite anterior %s. Motivo da Recusa no Barramento: %s', $parNumIdTramite, $objTramiteAnterior->IDT, $strMensagem));
+      }
+    }
+  }
+
+    /**
+     * Indica se os metadados do trâmite identificam processo aberto/sincronizado (propriedade adicional multiplosOrgaos=true).
+     * Sem essa propriedade, o processo é tramitado fechado.
+     *
+     * @param  stdClass $parObjMetadados
+     * @return bool
+     */
+  private function processoMantemAbertoNosMetadados($parObjMetadados)
+    {
+      $arrPropriedadesAdicionais = (isset($parObjMetadados->propriedadesAdicionais) && is_array($parObjMetadados->propriedadesAdicionais))
+          ? $parObjMetadados->propriedadesAdicionais
+          : [];
+    foreach ($arrPropriedadesAdicionais as $propriedade) {
+      if (($propriedade->chave ?? null) === 'multiplosOrgaos' && ($propriedade->valor ?? null) === 'true') {
+          return true;
+      }
+    }
+
+      return false;
   }
 
     /**
@@ -1081,7 +1140,7 @@ class ReceberProcedimentoRN extends InfraRN
       SessaoSEI::getInstance()->setNumIdUnidadeAtual($numIdUnidadeAndamentoAberto);
 
     try {
-        $this->sincronizarMetadadosProcedimento($objProcedimentoDTO->getDblIdProcedimento(), $parObjProtocolo, $objMetadadosProcedimento->metadados);
+        $this->sincronizarMetadadosProcedimento($objProcedimentoDTO->getDblIdProcedimento(), $parObjProtocolo);
         $this->alterarMetadadosProcedimento($objProcedimentoDTO->getDblIdProcedimento(), $parObjProtocolo, $objMetadadosProcedimento->metadados);
     } finally {
         SessaoSEI::getInstance()->setNumIdUnidadeAtual($numIdUnidadeSessaoAtual);
@@ -1312,21 +1371,23 @@ class ReceberProcedimentoRN extends InfraRN
       return $strNumeroProcesso;
   }
 
-  private function sincronizarMetadadosProcedimento($parNumIdProcedimento, $parObjProtocolo, $parObjMetadadosProcedimento)
+  /**
+   * Sincroniza no processo existente os metadados recebidos do outro orgao: descricao e interessados.
+   *
+   * Tipo de processo, prioridade e assuntos nao sao sincronizados: cada orgao mantem os seus.
+   * A alteracao de tipo (tarefa 126) e de prioridade (tarefa 137) lanca andamento, que o nucleo
+   * so aceita com o processo aberto na unidade atual. Na sincronizacao o processo pode estar sem
+   * andamento aberto - cancelarDocumentosProcesso() o conclui na unidade receptora quando o
+   * remetente cancela um documento - e o recebimento era recusado com "Processo ... nao possui
+   * andamento aberto na unidade ..." (#1278). Os assuntos sincronizados eram os sugeridos pelo
+   * tipo de processo e deixam de fazer sentido sem a troca de tipo.
+   * Descricao e interessados nao lancam andamento.
+   */
+  private function sincronizarMetadadosProcedimento($parNumIdProcedimento, $parObjProtocolo)
     {
       $objProtocoloDTO = new ProtocoloDTO();
       $objProtocoloDTO->setDblIdProtocolo($parNumIdProcedimento);
       $objProtocoloDTO->setStrDescricao(mb_convert_encoding($this->objProcessoEletronicoRN->reduzirCampoTexto($parObjProtocolo->descricao, 100), 'ISO-8859-1', 'UTF-8'));
-
-      // Assuntos seguem a mesma regra dos interessados abaixo. A lista enviada ao
-      // nucleo e (assuntos de OUTRAS unidades, preservados) + (sugeridos do tipo de
-      // processo, acrescentados por atribuirTipoProcedimento).
-      //
-      // Comecar de uma lista vazia removia implicitamente os assuntos incluidos pela
-      // unidade que trabalha o processo - a sessao aqui esta na unidade receptora -
-      // e ProtocoloRN abortava o recebimento inteiro com
-      // "O assunto ... nao pode ser excluido porque foi adicionado por outra unidade".
-      $objProtocoloDTO->setArrObjRelProtocoloAssuntoDTO($this->listarAssuntosDeOutrasUnidades($parNumIdProcedimento));
 
       // Preserva interessados de outras unidades e os que receberam acesso externo.
       // O SEI nao permite excluir nenhum desses participantes durante a sincronizacao.
@@ -1341,35 +1402,6 @@ class ReceberProcedimentoRN extends InfraRN
       $objProcedimentoDTO = new ProcedimentoDTO();
       $objProcedimentoDTO->setDblIdProcedimento($parNumIdProcedimento);
       $objProcedimentoDTO->setObjProtocoloDTO($objProtocoloDTO);
-
-      $objDestinatario = $this->destinatarioReal ?: $parObjMetadadosProcedimento->destinatario;
-      $this->atribuirTipoProcedimento(
-          $objProcedimentoDTO,
-          $parObjMetadadosProcedimento->remetente,
-          $objDestinatario,
-          $this->objPenParametroRN->getParametro('PEN_TIPO_PROCESSO_EXTERNO'),
-          mb_convert_encoding($parObjProtocolo->processoDeNegocio, 'ISO-8859-1', 'UTF-8')
-      );
-
-      $arrObjAssuntoDTO = [];
-    foreach ($objProtocoloDTO->getArrObjRelProtocoloAssuntoDTO() as $objRelProtocoloAssuntoDTO) {
-      if (!isset($arrObjAssuntoDTO[$objRelProtocoloAssuntoDTO->getNumIdAssunto()])) {
-        $arrObjAssuntoDTO[$objRelProtocoloAssuntoDTO->getNumIdAssunto()] = $objRelProtocoloAssuntoDTO;
-      }
-    }
-      $objProtocoloDTO->setArrObjRelProtocoloAssuntoDTO(array_values($arrObjAssuntoDTO));
-
-      $strNomeTipoPrioridade = $this->obterValorPropriedadeAdicional($parObjMetadadosProcedimento->propriedadesAdicionais ?? [], 'PEN_NOME_PRIORIDADE_PROCESSO');
-    if ($strNomeTipoPrioridade !== null) {
-        $objTipoPrioridadeDTO = new TipoPrioridadeDTO();
-        $objTipoPrioridadeDTO->retNumIdTipoPrioridade();
-        $objTipoPrioridadeDTO->setStrNome(mb_convert_encoding($strNomeTipoPrioridade, 'ISO-8859-1', 'UTF-8'));
-        $objTipoPrioridadeRN = new TipoPrioridadeRN();
-        $objTipoPrioridadeDTO = $objTipoPrioridadeRN->consultar($objTipoPrioridadeDTO);
-      if ($objTipoPrioridadeDTO != null) {
-          $objProcedimentoDTO->setNumIdTipoPrioridade($objTipoPrioridadeDTO->getNumIdTipoPrioridade());
-      }
-    }
 
       $this->objProcedimentoRN->alterarRN0202($objProcedimentoDTO);
   }
@@ -1461,39 +1493,6 @@ class ReceberProcedimentoRN extends InfraRN
       return null;
   }
 
-
-  /**
-   * Assuntos do processo incluidos por unidade diferente da unidade atual da sessao.
-   * Sao os que ProtocoloRN nao permite remover; ver sincronizarMetadadosProcedimento().
-   */
-  protected function listarAssuntosDeOutrasUnidades($numIdProtocolo)
-    {
-      $numIdUnidadeAtual = SessaoSEI::getInstance()->getNumIdUnidadeAtual();
-
-      $objRelProtocoloAssuntoDTO = new RelProtocoloAssuntoDTO();
-      $objRelProtocoloAssuntoDTO->retNumIdAssunto();
-      $objRelProtocoloAssuntoDTO->retNumIdUnidade();
-      $objRelProtocoloAssuntoDTO->retNumSequencia();
-      $objRelProtocoloAssuntoDTO->setDblIdProtocolo($numIdProtocolo);
-      $objRelProtocoloAssuntoDTO->setOrdNumSequencia(InfraDTO::$TIPO_ORDENACAO_ASC);
-
-      $objRelProtocoloAssuntoRN = new RelProtocoloAssuntoRN();
-      $arrObjRelProtocoloAssuntoDTO = $objRelProtocoloAssuntoRN->listarRN0188($objRelProtocoloAssuntoDTO);
-
-      $arrPreservados = array();
-
-    foreach ($arrObjRelProtocoloAssuntoDTO as $objDTO) {
-      if ($objDTO->getNumIdUnidade() != $numIdUnidadeAtual) {
-          // Mesmo formato dos sugeridos em atribuirTipoProcedimento(): so assunto e sequencia.
-          $objPreservadoDTO = new RelProtocoloAssuntoDTO();
-          $objPreservadoDTO->setNumIdAssunto($objDTO->getNumIdAssunto());
-          $objPreservadoDTO->setNumSequencia($objDTO->getNumSequencia());
-          $arrPreservados[] = $objPreservadoDTO;
-      }
-    }
-
-      return $arrPreservados;
-  }
 
     /**
      * Lista interessados que o SEI impede de excluir: os de outras unidades e
@@ -2410,10 +2409,16 @@ class ReceberProcedimentoRN extends InfraRN
      * A partir do SEI 5.1, o cancelamento de um documento externo envia o seu anexo para a lixeira, desvinculando-o
      * do protocolo (AnexoRN::removerDocumento). Nesse caso o anexo e localizado pelo registro do componente digital.
      *
-     * @param  float $parDblIdDocumento
+     * Quando o documento de referencia ja recebeu o seu anexo por reaproveitamento (sem download), o registro do seu
+     * componente digital nao possui id_anexo. Se ele tambem tiver sido cancelado, como ocorre ao mover e devolver o
+     * mesmo documento mais de uma vez na origem (#1275), o anexo e procurado entre os demais componentes digitais do
+     * processo com o mesmo hash.
+     *
+     * @param  float                $parDblIdDocumento
+     * @param  ComponenteDigitalDTO $parObjComponenteDigitalDTO
      * @return AnexoDTO[]
      */
-  private function listarAnexosReutilizaveisDocumento($parDblIdDocumento)
+  private function listarAnexosReutilizaveisDocumento($parDblIdDocumento, $parObjComponenteDigitalDTO = null)
     {
       $objAnexoRN = new AnexoRN();
 
@@ -2433,6 +2438,15 @@ class ReceberProcedimentoRN extends InfraRN
 
         $objComponenteDigitalBD = new ComponenteDigitalBD($this->getObjInfraIBanco());
         $arrNumIdAnexo = array_values(array_unique(InfraArray::converterArrInfraDTO($objComponenteDigitalBD->listar($objComponenteDigitalDTO), 'IdAnexo')));
+
+      if (empty($arrNumIdAnexo) && !is_null($parObjComponenteDigitalDTO)) {
+          $objComponenteDigitalHashDTO = new ComponenteDigitalDTO();
+          $objComponenteDigitalHashDTO->retNumIdAnexo();
+          $objComponenteDigitalHashDTO->setDblIdProcedimento($parObjComponenteDigitalDTO->getDblIdProcedimento());
+          $objComponenteDigitalHashDTO->setStrHashConteudo($parObjComponenteDigitalDTO->getStrHashConteudo());
+          $objComponenteDigitalHashDTO->setNumIdAnexo(null, InfraDTO::$OPER_DIFERENTE);
+          $arrNumIdAnexo = array_values(array_unique(InfraArray::converterArrInfraDTO($objComponenteDigitalBD->listar($objComponenteDigitalHashDTO), 'IdAnexo')));
+      }
 
       if (!empty($arrNumIdAnexo)) {
           $objAnexoDTO = new AnexoDTO();
@@ -2481,7 +2495,7 @@ class ReceberProcedimentoRN extends InfraRN
       $strHashComponente = $objComponenteDigitalDTO->getStrHashConteudo();
 
       $objAnexoRN = new AnexoRN();
-      $arrObjAnexoDTO = $this->listarAnexosReutilizaveisDocumento($dblIdDocumentoReferencia);
+      $arrObjAnexoDTO = $this->listarAnexosReutilizaveisDocumento($dblIdDocumentoReferencia, $objComponenteDigitalDTO);
     foreach($arrObjAnexoDTO as $objAnexoDTO){
         $strSinDuplicado = 'S';
         $strCaminhoAnexo = $objAnexoRN->obterLocalizacao($objAnexoDTO);
