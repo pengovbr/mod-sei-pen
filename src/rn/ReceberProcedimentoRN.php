@@ -101,9 +101,11 @@ class ReceberProcedimentoRN extends InfraRN
           $this->validarPedidoSincronizacaoMultiplosOrgaos($objProcedimentoDTO);
       }
     } catch(Exception $e) {
-        $mensagemErro = InfraException::inspecionar($e);
-        $this->gravarLogDebug($mensagemErro);
-        LogSEI::getInstance()->gravar($mensagemErro);
+        // A exceção é relançada e registrada no log do órgão pelo chamador
+        // (PendenciasTramiteRN::gravarAmostraErroLogSEI, que ainda controla a repetição de
+        // mensagens idênticas). Gravar também aqui duplicava o registro: em uma recusa por
+        // validação o órgão recebia dois erros para o mesmo trâmite (issue #1265).
+        $this->gravarLogDebug(InfraException::inspecionar($e));
         throw $e;
     }
   }

@@ -291,8 +291,21 @@ class ProcessarPendenciasRN extends InfraRN
       if($bolDeveRecusarTramite) {
           $objProcessoEletronicoRN = new ProcessoEletronicoRN();
           $strMensagem = ($e instanceof InfraException) ? $e->__toString() : $e->getMessage();
-          $objProcessoEletronicoRN->recusarTramite($idTramite, $strMensagem, ProcessoEletronicoRN::MTV_RCSR_TRAM_CD_OUTROU);
-          
+
+          // As validações do recebimento (formato de arquivo não permitido, espécie não mapeada,
+          // hipótese legal padrão ausente, tipo de trâmite alterado, etc.) já recusam o trâmite
+          // diretamente no Tramita GOV.BR antes de lançar a exceção. Repetir a recusa aqui faz o
+          // Barramento devolver o erro 0037 ("não está em uma situação que permite recusa"), o que
+          // registra uma falha indevida no log do órgão a cada recusa legítima e ainda mascara a
+          // exceção original, impedindo a validação de recusa/cancelamento abaixo (issue #1265).
+        if($this->tramitePermiteRecusa($idTramite)) {
+          try {
+              $objProcessoEletronicoRN->recusarTramite($idTramite, $strMensagem, ProcessoEletronicoRN::MTV_RCSR_TRAM_CD_OUTROU);
+          } catch (Exception $ex) {
+              $this->gravarLogDebug("Falha ao recusar o trâmite $idTramite: " . InfraException::inspecionar($ex), 0, true);
+          }
+        }
+
         try {
           $objProtocoloDTO = new ProtocoloDTO();
           $objProtocoloDTO->setStrProtocoloFormatado($objMetadadosProcedimento->processo->protocolo);
@@ -309,6 +322,49 @@ class ProcessarPendenciasRN extends InfraRN
       }
 
         throw $e;
+    }
+  }
+
+
+    /**
+     * Verifica se o trâmite ainda se encontra em uma situação que permite a recusa pelo destinatário
+     *
+     * O Tramita GOV.BR só aceita a recusa de trâmites nas situações 2 (componentes digitais enviados
+     * pelo remetente), 3 (metadados recebidos pelo destinatário) e 4 (componentes digitais recebidos
+     * pelo destinatário). Em qualquer outra situação -- em especial quando o trâmite já foi recusado
+     * por uma das validações do recebimento -- a chamada retorna o erro 0037.
+     *
+     * Em caso de falha na consulta, mantém o comportamento anterior e permite a tentativa de recusa.
+     *
+     * @param  int $idTramite
+     * @return bool
+     */
+  private function tramitePermiteRecusa($idTramite)
+    {
+    try {
+        $objProcessoEletronicoRN = new ProcessoEletronicoRN();
+        $arrObjTramite = $objProcessoEletronicoRN->consultarTramites($idTramite);
+
+      if (empty($arrObjTramite) || !isset($arrObjTramite[0]->situacaoAtual)) {
+          return true;
+      }
+
+        $numSituacaoAtual = intval($arrObjTramite[0]->situacaoAtual);
+        $arrSituacoesRecusaveis = [
+        ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_COMPONENTES_ENVIADOS_REMETENTE,
+        ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_METADADOS_RECEBIDO_DESTINATARIO,
+        ProcessoEletronicoRN::$STA_SITUACAO_TRAMITE_COMPONENTES_RECEBIDOS_DESTINATARIO
+        ];
+
+        if (!in_array($numSituacaoAtual, $arrSituacoesRecusaveis, true)) {
+            $this->gravarLogDebug("Trâmite $idTramite na situação $numSituacaoAtual não permite recusa. Recusa genérica desconsiderada.", 0, true);
+            return false;
+        }
+
+        return true;
+    } catch (Exception $e) {
+        $this->gravarLogDebug("Não foi possível consultar a situação do trâmite $idTramite antes da recusa: " . InfraException::inspecionar($e), 0, true);
+        return true;
     }
   }
 
