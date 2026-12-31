@@ -106,9 +106,10 @@ class ProcessoAbertoDevolucaoOutraUnidadeTest extends FixtureCenarioBaseTestCase
             'select sin_multiplos_orgaos from md_pen_envio_comp_digitais where id_unidade_pen = ?',
             array($arrContrapartida['ID_ESTRUTURA'])
         );
-        $this->assertNotEmpty(
-            $arrFlag,
-            'Pre-condicao: Mapeamento de Envio Parcial nao gravado no contexto ' . $strContexto . '.'
+        $this->assertSame(
+            $bolAtivar ? 'S' : 'N',
+            $arrFlag[0]['SIN_MULTIPLOS_ORGAOS'] ?? null,
+            'Pre-condicao: flag de multiplos orgaos nao gravada no contexto ' . $strContexto . '.'
         );
     }
 
@@ -269,7 +270,7 @@ class ProcessoAbertoDevolucaoOutraUnidadeTest extends FixtureCenarioBaseTestCase
      *
      * @return string|null
      */
-    private function obterErroBloqueioOuAndamento(string $strContexto)
+    private function obterErroBloqueioOuAndamento(string $strContexto): ?string
     {
         $objBanco = new DatabaseUtils($strContexto);
         $arr = $objBanco->query(
@@ -303,23 +304,28 @@ class ProcessoAbertoDevolucaoOutraUnidadeTest extends FixtureCenarioBaseTestCase
 
     /**
      * Inclui um documento externo no processo de teste, na unidade principal do
-     * orgao informado.
+     * orgao informado. O DATABASE_HOST e restaurado ao valor anterior ao fim.
      *
-     * @param array  $arrOrgao         Dados do contexto do orgao.
-     * @param string $strContextoBanco Host do banco do orgao.
-     * @param string $strArquivo       Nome do arquivo de teste.
+     * @param array  $arrOrgao     Dados do contexto do orgao.
+     * @param string $strHostBanco Host do banco do orgao.
+     * @param string $strArquivo   Nome do arquivo de teste.
      *
      * @return void
      */
-    private function incluirDocumentoExterno(array $arrOrgao, string $strContextoBanco, string $strArquivo): void
+    private function incluirDocumentoExterno(array $arrOrgao, string $strHostBanco, string $strArquivo): void
     {
-        putenv('DATABASE_HOST=' . $strContextoBanco);
-        $arrDados = $this->gerarDadosDocumentoExternoTeste($arrOrgao, $strArquivo);
-        $objProtocoloDTO = $this->consultarProcessoFixture(
-            self::$processoTeste['PROTOCOLO'],
-            ProtocoloRN::$TP_PROCEDIMENTO
-        );
-        $this->cadastrarDocumentoExternoFixture($arrDados, $objProtocoloDTO->getDblIdProtocolo());
+        $strHostAnterior = getenv('DATABASE_HOST');
+        putenv('DATABASE_HOST=' . $strHostBanco);
+        try {
+            $arrDados = $this->gerarDadosDocumentoExternoTeste($arrOrgao, $strArquivo);
+            $objProtocoloDTO = $this->consultarProcessoFixture(
+                self::$processoTeste['PROTOCOLO'],
+                ProtocoloRN::$TP_PROCEDIMENTO
+            );
+            $this->cadastrarDocumentoExternoFixture($arrDados, $objProtocoloDTO->getDblIdProtocolo());
+        } finally {
+            putenv('DATABASE_HOST=' . $strHostAnterior);
+        }
     }
 
     /**
@@ -426,20 +432,20 @@ class ProcessoAbertoDevolucaoOutraUnidadeTest extends FixtureCenarioBaseTestCase
         $this->abrirProcessoEAguardarArvore(self::$processoTeste['PROTOCOLO']);
         $this->tramitarProcessoExternamenteMultiplosOrgaoDestinatario(true);
 
-        putenv('DATABASE_HOST=org1-database');
         $this->processarPendenciasAte(function () {
             return $this->contarDocumentosNoBanco(CONTEXTO_ORGAO_A) === 2;
         });
 
+        $strErros = $this->descreverErros();
         $this->assertEquals(
             2,
             $this->contarDocumentosNoBanco(CONTEXTO_ORGAO_A),
-            'A devolucao nao foi recebida na origem.' . $this->descreverErros()
+            'A devolucao nao foi recebida na origem.' . $strErros
         );
 
         $this->assertSame(
             '',
-            $this->descreverErros(),
+            $strErros,
             'O log nao deveria ter mensagem de bloqueio nem de andamento aberto.'
         );
     }
